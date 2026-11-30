@@ -769,6 +769,16 @@ test('game cards mark the winner of finished games (ESPN flag, or the higher sco
   await check({ ...defaultRoutes(), scoreboard: sb });
 });
 
+test('header strip bolds the winner of finished games only', async () => {
+  const app = await boot();                                            // inside a game, so the strip shows
+  await app.settle(() => app.$$('#games .g').length === 7);
+  const tile = app.$$('#games .g').find(b => b.textContent.includes('ATL'));
+  assert.deepEqual(Array.from(tile.querySelectorAll('.t'), r => [r.textContent.replace(/\d+$/, '').replace('@', ''), r.classList.contains('win')]),
+    [['DET', false], ['ATL', true]]);
+  assert.equal(app.window.getComputedStyle(tile.querySelector('.t.win')).fontWeight, '700');
+  assert.equal(app.$$('#games .t.win').length, 1, 'live and upcoming games: none bold');
+});
+
 test('date picker: the date label opens a calendar; picking a day loads it; picking today returns to live', async () => {
   const routes = defaultRoutes();
   routes['scoreboard:20261105'] = datedBoard('20261105');

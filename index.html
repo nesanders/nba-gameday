@@ -42,6 +42,7 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px so
 #games{display:flex;gap:.4rem;overflow-x:auto;padding:0 0 .45rem;scrollbar-width:thin}
 .g{flex:0 0 auto;min-width:118px;text-align:left;padding:.3rem .5rem;font-variant-numeric:tabular-nums;font-size:13px}
 .g .t{display:flex;justify-content:space-between;gap:.6rem}
+.g .t.win{font-weight:700}
 .hm{display:inline-block;width:.85em;color:var(--muted);font-weight:400;font-size:.9em}
 #score .tm .hm{width:auto;margin-right:.2em}          /* inside the team-name group: a small gap, no overlap */
 .th .hm{width:auto;margin-right:-.3rem}                /* box headings: a flex item, so cancel most of the gap */
@@ -428,6 +429,14 @@ function castText(list, away, home) {
   }).filter(Boolean).join(' · ');
 }
 
+// The winning team of a finished game: ESPN's `winner` flag, or the higher score if the flag is missing
+function winnerOf(g) {
+  if (g.state !== 'post' || !g.away || !g.home) return null;
+  const flagged = [g.away, g.home].find(t => t.winner);
+  if (flagged) return flagged;
+  return +g.away.score > +g.home.score ? g.away : +g.home.score > +g.away.score ? g.home : null;
+}
+
 function parseEvent(e) {
   const comp = e.competitions?.[0] || {};
   const cs = (comp.competitors || []).map(team);
@@ -590,7 +599,7 @@ function renderGames() {
     b.setAttribute('role', 'listitem');
     b.setAttribute('aria-current', String(state.view === 'game' && g.id === state.gameId));
     for (const t of [g.away, g.home]) {
-      const row = el('div', 't');
+      const row = el('div', 't' + (t && winnerOf(g) === t ? ' win' : ''));
       const nm = el('span');
       nm.append(homeMark(t, true), t?.abbr || '');
       row.append(nm, el('span', null, g.state !== 'pre' ? t?.score : ''));
@@ -1254,7 +1263,7 @@ function gameCard(g) {
   const tb = el('tbody');
   for (const t of teams) {
     // winner: ESPN's flag, or the higher score once the game is final
-    const won = g.state === 'post' && (t.winner || (!teams.some(x => x.winner) && +t.score > Math.max(...teams.filter(x => x !== t).map(x => +x.score))));
+    const won = winnerOf(g) === t;
     const tr = el('tr', g.state === 'post' ? (won ? 'win' : 'lose') : null), name = el('td');
     if (g.state === 'post') tr.title = won ? 'Winner' : '';
     const ab = el('span', 'ab');
