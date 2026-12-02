@@ -1110,14 +1110,14 @@ $('#box').addEventListener('scroll', e => {
 }, true);
 
 // ---------------------------------------------------------------- top performers
-const CATS = [
+const CATS = [   // order = card order on Top performers and the home summary; Game Score leads
+  { h: 'Game Score', v: r => r.gmsc, f: f1 },
   { h: 'Points', v: r => r.pts },
   { h: 'Rebounds', v: r => r.reb },
   { h: 'Assists', v: r => r.ast },
   { h: 'Steals', v: r => r.stl },
   { h: 'Blocks', v: r => r.blk },
   { h: '3-pointers made', v: r => r.tpm },
-  { h: 'Game Score', v: r => r.gmsc, f: f1 },
   { h: 'Plus/minus', v: r => r.pm, f: sg },
   { h: 'True shooting % (10+ FGA)', v: r => (r.fga >= 10 ? r.ts : null), f: f1 },
   { h: 'Offensive rebounds', v: r => r.orb },
