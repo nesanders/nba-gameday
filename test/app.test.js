@@ -541,12 +541,14 @@ test('home is the landing page: game cards with line scores, strip hidden', asyn
 test('home top performers: four categories, top 3 with ties, link to all categories', async () => {
   const app = await boot({ hash: '' });
   await app.settle(() => app.$$('#homeLeaders .card').length === 4 && /updated/.test(app.$('#homeStatus').textContent));
-  assert.deepEqual(app.$$('#homeLeaders h3').map(h => h.textContent), ['Points', 'Rebounds', 'Game Score', 'Assists'].sort((a, b) =>
-    ['Points', 'Rebounds', 'Assists', 'Game Score'].indexOf(a) - ['Points', 'Rebounds', 'Assists', 'Game Score'].indexOf(b)));
+  assert.deepEqual(app.$$('#homeLeaders h3').map(h => h.textContent), ['Game Score', 'Points', 'Rebounds', 'Assists']);
   for (const c of app.$$('#homeLeaders .card')) assert.ok(c.querySelectorAll('li').length >= 3 && c.querySelectorAll('li').length <= 6);
-  assert.equal(app.$('#homeLeaders .card .val').textContent, '27');    // top scorer on the slate
+  const card = h => app.$$('#homeLeaders .card').find(c => c.querySelector('h3').textContent === h);
+  assert.equal(card('Points').querySelector('.val').textContent, '27');  // top scorer on the slate
+  assert.equal(card('Game Score').querySelector('.val').textContent, '23.2');
   app.$('#allLeaders').click();
   await app.settle(() => !app.$('#leadersView').hidden && app.$$('#leaders .card').length === 12);
+  assert.deepEqual(app.$$('#leaders h3').map(h => h.textContent).slice(0, 4), ['Game Score', 'Points', 'Rebounds', 'Assists']);
   assert.equal(app.window.location.hash, '#v=leaders');
 });
 
@@ -605,7 +607,7 @@ test('logo returns home; home cards open their game', async () => {
 test('leaderboard rows open their game (click or Enter); the player name still links out', async () => {
   const app = await boot({ hash: '#v=leaders' });
   await app.settle(() => app.$$('#leaders .card').length === 12);
-  const row = app.$('#leaders .card li.go');                         // top scorer: Alexander-Walker, ATL vs DET (final)
+  const row = app.$$('#leaders .card').find(c => c.querySelector('h3').textContent === 'Points').querySelector('li.go');   // top scorer: Alexander-Walker, ATL vs DET (final)
   row.querySelector('a').click();                                     // name -> Basketball Reference, not the game
   assert.equal(app.$('#leadersView').hidden, false);
   assert.match(row.querySelector('a').href, /basketball-reference\.com/);
