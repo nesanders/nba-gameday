@@ -20,7 +20,7 @@ While you watch a live game, only the new plays (a couple of KB) are fetched eve
 refreshed about once a minute, and only when something happened. Polling slows down during timeouts, between
 quarters and at halftime. Watching a whole live game uses at most about 9 MB (it was ~30 MB when the whole game was re-downloaded every 10 s).
 
-The ⚙ button lets you change every refresh interval and shows the estimated and actual data used.
+The ⚙ button lets you change every refresh interval and shows the estimated and actual data used. If scores ever stall, the page notices (the status says "no new plays since …", tap it to refresh), checks whether a cache between you and the data source is serving old copies and bypasses it if so, and ⚙ → Diagnostics shows what the page has been doing, with a button to copy a report.
 
 Season stats come from small files in `data/`, rebuilt every morning by a GitHub Action
 (`scripts/build-season.mjs`), which downloads only the games finished since its last run. Opening the Season tab

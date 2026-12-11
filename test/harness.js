@@ -19,6 +19,9 @@ export function defaultRoutes() {
   return r;
 }
 
+// Returned by a route function: the request never completes (until the page aborts it)
+export const HANG = Symbol('hang');
+
 // Same-origin data files (the page fetches them relative: data/season-best.json) route as `data:<file>`.
 const routeKey = url => {
   const u = new URL(url, 'https://nsanders.me/nba-gameday/');
@@ -46,13 +49,16 @@ export async function boot({ hash = '#g=401910030', routes = defaultRoutes(), st
     pretendToBeVisual: true,
     beforeParse(w) {
       const st = w.setTimeout.bind(w);
-      w.setTimeout = (fn, ms, ...rest) => { delays.push({ fn: fn?.name, ms }); return st(fn, ms, ...rest); };
+      w.setTimeout = (fn, ms, ...rest) => { if (fn?.name) delays.push({ fn: fn.name, ms }); return st(fn, ms, ...rest); };   // named polling functions only
       for (const [k, v] of Object.entries(storage)) w.localStorage.setItem(k, JSON.stringify(v));
       w.fetch = async (url, opts) => {
         if (closed) return new Promise(() => {});        // window closed: leave the request hanging
         const key = routeKey(String(url));
-        calls.push({ key, opts });
-        const name = routes[key];
+        calls.push({ key, opts, url: String(url) });
+        let name = routes[key];
+        // a route may be a function (URL, fetch options) -> fixture name | body | HANG, to simulate stale or hung responses
+        if (typeof name === 'function') name = name(new URL(String(url), 'https://nsanders.me/'), opts);
+        if (name === HANG) return new Promise((_, rej) => opts?.signal?.addEventListener('abort', () => rej(new Error('aborted'))));
         if (!name) return { ok: false, status: 404, json: async () => ({}) };
         let body = typeof name === 'string' ? fixture(name) : name;
         if (key.startsWith('core:plays:')) body = page(body, new URL(String(url), 'https://nsanders.me/').searchParams);

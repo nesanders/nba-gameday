@@ -6,6 +6,7 @@ Static NBA live dashboard served by GitHub Pages at https://nsanders.me/nba-game
 - `index.html` – the whole app. Script sections: fetching (+ byte counting) → box score parsing + advanced stats (`buildBox`, Basketball-Reference formulas) → scoreboard → game view / live loop (`loadPBP`, `tickFull`, `tickLite`, `nextDelay`) → plays → box rendering → top performers → settings + data usage → views/routing.
 - `test/app.test.js` – `node:test` suite; `test/harness.js` boots `index.html` in jsdom with `fetch` stubbed to serve `test/fixtures/*.json`. Route keys: `scoreboard[:YYYYMMDD]`, `summary:<id>`, `core:plays:<id>` (a full play list, paged by the harness like the real API), `core:status:<id>`. `app.delays` records every `setTimeout` (function name + ms) for polling tests. Page-scope functions/variables are reachable via `app.eval('name')`.
 - `test/fixtures/` – trimmed real responses captured 2026-11-22/23: one final, four live, one pre-game, `summary-401910030-next` (later snapshot of the same game), `summary-401910033-endq` (end of 1st quarter), and for `401910032` a summary plus core plays/status captured ~4 min later (9 new plays and one real correction to an existing play).
+- `test/health.test.js` – stale/stuck-data behaviour (timeouts, cache probe, watchdog, diagnostics). Harness routes may be functions `(url, opts) => fixture name | body | HANG` to simulate stale or hung responses; `NET` (below) is shortened in tests via `app.eval('NET.stallMs = 0')`.
 - `test/make-fixtures.mjs` – trims raw responses (shape auto-detected): `node test/make-fixtures.mjs summary-<id>=raw.json core-plays-<id>=raw-core.json …`.
 
 Run tests: `npm test`.
@@ -27,7 +28,7 @@ Run tests: `npm test`.
 
 ## Live loop
 - First load and box refreshes use the full game summary (~35 KB gzip). Between them, the lightweight path fetches the core API's `…/competitions/<id>/status` (~0.3 KB) and `…/plays?limit=25&page=⌊have/25⌋+1` (~2 KB), merging plays by id (ids are identical in both APIs; the core API is often a play or two ahead). Score comes from the newest play.
-- The box refreshes only when `settings.box` has elapsed **and** new plays arrived. More than one page behind, or the game just went final → one full refresh. Two lightweight failures in a row → full summaries for that game.
+- The box refreshes only when `settings.box` has elapsed **and** new plays arrived. More than one page behind, or the game just went final → one full refresh. Two lightweight failures in a row → full summaries for `NET.liteOffMs` (5 min); a full success must not reset the failure count (it once did, which hid a blocked core host behind a repeating fail-fail-full cycle).
 - `nextDelay()`: halftime 60 s, end of quarter 30 s (`STATUS_END_PERIOD`, verified), timeout with no change since → 30 s, any other unchanged poll → 20 s then 30 s; never faster than the user's interval. `STATUS_HALFTIME` (verified 2026-11-23); the detail text `/^half/i` is a fallback.
 - Corrections happen: ESPN rewrites earlier plays (e.g. a miss becomes a block). `updatePlays` redraws and highlights new and changed plays.
 
@@ -39,12 +40,20 @@ Run tests: `npm test`.
 - The page fetches `data/*.json` with `cache: 'no-cache'` (GitHub Pages sends ETags, so revisits are 304s); ESPN calls stay `no-store`.
 - Locally the script needs `NODE_USE_ENV_PROXY=1 NODE_EXTRA_CA_CERTS=/root/.ccr/ca-bundle.crt` in this sandbox (Node's fetch ignores HTTPS_PROXY otherwise).
 
+## Network health and diagnostics
+Reported symptom (mobile Vivaldi, fixed temporarily by changing the site's tracker-blocking level): scores and plays stop updating while the status still looks fresh. Cause not confirmed; the page now defends against the candidates and records evidence.
+- **Honest status**: "checked HH:MM" is when we last asked ESPN; once nothing has changed for `NET.stallMs` (75 s) during live play (not a break) it adds "no new plays since …", and tapping the status refreshes everything with caches bypassed (`refreshNow()`).
+- **Timeouts**: every `getJSON` has an abort timer (`NET.timeout` 15 s, summaries 25 s); a hung request used to end a polling loop silently. Failures (including lightweight ones, previously silent) show in the status.
+- **Stale-cache probe**: ESPN's core API is behind Varnish with `max-age=9, stale-while-revalidate=7200`, so a cache can serve old data. When the game (or the scoreboard, `NET.sbStallMs`) stalls, `probeGame()`/`probeScoreboard()` fetch the same data normally and with a unique `_=<timestamp>` parameter (accepted by both hosts; a parameter, unlike a header, needs no CORS preflight). If they differ it logs `STALE CACHE`, turns `settings.bust` on (persisted, ⚙ checkbox "Bypass caches") and reloads. With bypass on, every ESPN call carries `_=`; same-origin `data/` files never do.
+- **Watchdog**: `watchdog()` (1 s interval, acts every `NET.watchMs`) restarts a loop that has no pending timer (`due`) and hasn't started anything for `NET.stuckMs`. Today's scoreboard is rechecked every 30 min when all games are final, so a page left open notices the next games.
+- **Diagnostics**: ⚙ > Diagnostics shows `diagReport()` (browser, connection, timers, counters, last 160 log lines from `diag()`: every request with status/size/time, ticks, probes, watchdog, tab visibility) with Copy report and Refresh now. Ask the user to paste it when a stall is reported.
+
 ## Data usage tracking
 `getJSON(url, kind)` counts bytes from `Content-Length` (CORS-safelisted, and the compressed size for gzip responses) into `usage` (this visit) and `nbapbp.usage` (since a date), and keeps a running average per kind in `nbapbp.sizes`. `perMinute()` turns settings + sizes into the estimates in the panel.
 
 ## API gotchas (verified against live responses)
 - `fetch(url, { cache: 'no-store' })`. Cache modes don't trigger a CORS preflight (verified in Chromium against a local server), but **custom request headers would**, and both ESPN hosts answer `OPTIONS` with 403. Responses have no ETag/Last-Modified (no 304s possible), and the core API sends `stale-while-revalidate=7200`, so the default cache mode can serve stale plays.
-- Both hosts send `Access-Control-Allow-Origin: *` on GET.
+- Both hosts send `Access-Control-Allow-Origin: *` on GET. Both accept an extra `_=<n>` query parameter (same body). The core API is behind Varnish (`via: … Varnish/7.5`, `max-age=9, stale-while-revalidate=7200`).
 - ESPN's edge returns 403 to the `HeadlessChrome` user agent (that, not a preflight, is why headless runs failed early on). Browser checks must answer API calls from fixtures (Playwright `context.route`); don't spoof the UA.
 - Summary header teams have `name` ("Heat") but no `shortDisplayName`; scoreboard teams have both. Core-API plays give the team as a `$ref` URL (`…/teams/14?…`); `refId()` extracts the id.
 - Player `MIN` is whole minutes, so team sums drift (241 instead of 240). Finals use the exact game length (48 + 5 per OT, from `linescores.length`) for pace and per-minute rates.

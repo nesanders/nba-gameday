@@ -214,7 +214,12 @@ test('day navigation requests the right date and shows Today button', async () =
 test('fetches bypass the HTTP cache and send no custom headers', async () => {
   const app = await boot();
   await app.settle(() => app.calls.some(c => c.key.startsWith('summary:')));
-  for (const c of app.calls) assert.deepEqual({ ...c.opts }, { cache: 'no-store' }, c.key);   // spread: jsdom realm object
+  for (const c of app.calls) {
+    assert.equal(c.opts.cache, 'no-store', c.key);
+    assert.ok(!('headers' in c.opts), c.key + ' sent custom headers');    // would force a CORS preflight
+    assert.ok(c.opts.signal, c.key + ' has no timeout');
+    assert.doesNotMatch(c.url, /[?&]_=/, c.key + ' changed the URL although cache bypass is off');
+  }
 });
 
 test('polling: selected live game every 10s, scoreboard (other games) every 60s', async () => {

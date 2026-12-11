@@ -124,7 +124,9 @@ test('season tab: best player games from the small file; filtering loads every g
   const app = await boot({ hash: '#v=season&s=pg', routes: seasonRoutes(), storage: { 'nbapbp.settings': { v: 2, follow: ['MIA'] } } });
   await app.settle(() => app.$$('#seasonTable tbody tr').length > 0);
   assert.deepEqual(app.calls.filter(c => c.key.startsWith('data:')).map(c => c.key), ['data:season-best.json']);
-  assert.deepEqual({ ...app.calls.find(c => c.key === 'data:season-best.json').opts }, { cache: 'no-cache' });
+  const dataCall = app.calls.find(c => c.key === 'data:season-best.json');
+  assert.equal(dataCall.opts.cache, 'no-cache');
+  assert.doesNotMatch(dataCall.url, /_=/);
   assert.equal(app.$$('#seasonTable tbody tr').length, 50);
   assert.ok(isSorted(tableCol(app, 'GmSc').map(Number), -1));
   assert.ok(app.$$('#seasonTable tbody tr.fol').every(tr => /^MIA /.test(tr.children[1].textContent)));

@@ -66,12 +66,17 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px so
 #usage td .sub{display:block;font-size:11px;font-weight:400;color:var(--muted)}
 .setgrid>button{justify-self:start}
 #usage p{margin:.25rem 0}
+#diag{margin-top:.55rem}
+#diag summary{cursor:pointer;font-weight:600}
+#diag .diagbar{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;margin:.35rem 0}
+#diagText{font:11px/1.35 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-all;max-height:15em;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:.4rem;margin:0}
 #usage .now{font-weight:600}
 @media (max-width:520px){.bar .lt{display:none}.bar .lg{display:none}.bar .sm{display:inline}.bar{gap:.2rem}.bar button{padding:.2rem .35rem;font-size:13px}#day{min-width:3.6em}}
 
 main{padding-top:.6rem;padding-bottom:1.5rem}
 .status{font-size:12px;color:var(--muted);margin:.3rem 0;min-height:1em}
 .status.err{color:var(--live)}
+.status.tap{cursor:pointer;text-decoration:underline dotted}
 
 /* score header */
 #score{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:.5rem;padding:.55rem;background:var(--card);border-radius:10px;text-align:center}
@@ -243,6 +248,11 @@ footer{font-size:11px;color:var(--muted);text-align:center;padding:.5rem 0 1.5re
       <div class="sethead"><h2>Refresh speed &amp; data usage</h2><button id="setClose" aria-label="Close settings">✕</button></div>
       <div class="setgrid" id="setControls"></div>
       <div id="usage"></div>
+      <details id="diag">
+        <summary>Diagnostics</summary>
+        <div class="diagbar"><button id="diagCopy">Copy report</button><button id="diagRefresh">Refresh now</button><span id="diagMsg" class="muted"></span></div>
+        <pre id="diagText"></pre>
+      </details>
     </div>
     <div id="games" role="list" aria-label="Games"></div>
   </div>
@@ -331,7 +341,7 @@ const store = {
 };
 
 // user-adjustable refresh intervals, in seconds (settings panel)
-const DEFAULTS = { live: 10, box: 60, others: 60, leaders: 300, breaks: true, lite: true, follow: ['LAL', 'SA', 'PHI'] };
+const DEFAULTS = { live: 10, box: 60, others: 60, leaders: 300, breaks: true, lite: true, bust: false, follow: ['LAL', 'SA', 'PHI'] };
 // ESPN team abbreviations (Spurs are SA, Pelicans NO, Knicks NY, Warriors GS, Jazz UTAH, Wizards WSH)
 const TEAMS = ['ATL', 'BOS', 'BKN', 'CHA', 'CHI', 'CLE', 'DAL', 'DEN', 'DET', 'GS', 'HOU', 'IND', 'LAC', 'LAL', 'MEM',
   'MIA', 'MIL', 'MIN', 'NO', 'NY', 'OKC', 'ORL', 'PHI', 'PHX', 'POR', 'SAC', 'SA', 'TOR', 'UTAH', 'WSH'];
@@ -368,7 +378,8 @@ function sched(k, fn, ms) { clearTimeout(timers[k]); timers[k] = setTimeout(fn, 
 function stop(k) { clearTimeout(timers[k]); delete due[k]; }
 // per selected game: when the box was last fetched, whether plays arrived since, how long nothing has changed
 let live = {};
-const resetLive = () => (live = { lastBox: 0, dirty: false, idle: 0, sig: '', mode: 'live', liteFails: 0 });
+const resetLive = () => (live = { lastBox: 0, dirty: false, idle: 0, sig: '', mode: 'live', liteFails: 0, liteOff: 0,
+  changedAt: Date.now(), lastProbe: 0, stalled: false });
 resetLive();
 const leaders = new Map();        // gameId -> { final, rows }
 let sections = new Map(), periodCount = 0, filterKey = '';
@@ -378,24 +389,157 @@ let sections = new Map(), periodCount = 0, filterKey = '';
 const SIZE = { summary: 34000, plays: 2300, status: 300, scoreboard: 13000, ...(store.get('nbapbp.sizes') || {}) };
 const usage = { bytes: 0, requests: 0, total: store.get('nbapbp.usage') || { since: Date.now(), bytes: 0 } };
 
-async function getJSON(url, kind, cache = 'no-store') {
-  // 'no-store': responses have no ETag/Last-Modified (no 304s possible) and the core API allows
+async function getJSON(url, kind, opts = {}) {
+  // cache 'no-store': responses have no ETag/Last-Modified (no 304s possible) and the core API allows
   // stale-while-revalidate, so a cached copy could be served stale. (Cache modes don't trigger a CORS preflight.)
-  const r = await fetch(url, { cache });
-  if (!r.ok) throw new Error('HTTP ' + r.status);
-  const text = await r.text();
-  // Content-Length is CORS-safelisted; for gzip responses it is the on-the-wire size. Fallback: typical ~9:1 gzip ratio.
-  const bytes = +r.headers.get('content-length') || Math.round(text.length * 0.11);
-  usage.bytes += bytes; usage.requests++; usage.total.bytes += bytes;
-  store.set('nbapbp.usage', usage.total);
-  if (kind) { SIZE[kind] = Math.round(0.7 * SIZE[kind] + 0.3 * bytes); store.set('nbapbp.sizes', SIZE); }
-  if (!$('#settings').hidden) renderUsage();
-  return JSON.parse(text);
+  const cache = opts.cache || 'no-store';
+  // bypass: add a changing query parameter to ESPN calls so no cache between us and ESPN can answer from a stored copy
+  // (a parameter, unlike a request header, needs no CORS preflight). Off by default; on after a stale cache is detected.
+  const bust = !!kind && (opts.bust ?? (settings.bust || net.bustOnce));
+  const target = bust ? url + (url.includes('?') ? '&' : '?') + '_=' + Date.now() : url;
+  const label = (kind || 'data') + (bust ? '*' : '');
+  // a request that never completes would silently end a polling loop: give up after a while
+  const ctl = new AbortController(), t0 = Date.now();
+  const timer = setTimeout(() => ctl.abort(), kind === 'summary' ? NET.timeoutBig : NET.timeout);
+  try {
+    const r = await fetch(target, { cache, signal: ctl.signal });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const text = await r.text();
+    // Content-Length is CORS-safelisted; for gzip responses it is the on-the-wire size. Fallback: typical ~9:1 gzip ratio.
+    const bytes = +r.headers.get('content-length') || Math.round(text.length * 0.11);
+    usage.bytes += bytes; usage.requests++; usage.total.bytes += bytes;
+    store.set('nbapbp.usage', usage.total);
+    if (kind) { SIZE[kind] = Math.round(0.7 * SIZE[kind] + 0.3 * bytes); store.set('nbapbp.sizes', SIZE); }
+    if (!$('#settings').hidden) renderUsage();
+    net.ok++;
+    diag('GET ' + label + ' ' + r.status + ' ' + fmtB(bytes) + ' ' + (Date.now() - t0) + 'ms');
+    return JSON.parse(text);
+  } catch (e) {
+    const timedOut = ctl.signal.aborted;
+    net.fail++; if (timedOut) net.timeouts++;
+    diag('GET ' + label + ' FAILED ' + (timedOut ? 'timed out after ' + (Date.now() - t0) + 'ms' : e.message));
+    throw timedOut ? new Error('timed out') : e;
+  } finally { clearTimeout(timer); }
 }
 const summaryUrl = id => API + '/summary?event=' + id;
 const coreUrl = (id, path) => CORE + id + '/competitions/' + id + '/' + path;
 const refId = (ref, kind) => (String(ref || '').match(new RegExp('/' + kind + '/(\\d+)')) || [])[1] || null;
 const bbref = name => 'https://www.basketball-reference.com/search/search.fcgi?search=' + encodeURIComponent(name);
+
+// ---------------------------------------------------------------- network health + diagnostics
+// All tunables in one object so tests can shorten them.
+const NET = { timeout: 15000, timeoutBig: 25000,      // per request (the full game summary is bigger)
+  stallMs: 75000, probeGap: 120000,                  // live game: unchanged this long => check for a stale cache, at most this often
+  sbStallMs: 240000, sbProbeGap: 600000,             // scoreboard: same, for scores on the cards
+  watchMs: 20000, stuckMs: 60000,                    // watchdog: how often it looks, how long a loop may be idle with no timer
+  liteOffMs: 300000,                                 // after two failed lightweight updates, use full updates this long
+  idleSb: 1800000 };                                 // today's games all final: look for new games this often
+const net = { lines: [], ok: 0, fail: 0, timeouts: 0, probes: 0, bustOnce: false, autoBust: 0,
+  started: {}, lastWatch: 0, sbSig: '', sbChangedAt: Date.now(), lastSbProbe: 0 };
+const clockStr = t => new Date(t).toLocaleTimeString([], { hour12: false });
+
+// A rolling log of requests and decisions, shown (and copyable) in ⚙ > Diagnostics
+function diag(text) {
+  net.lines.push(clockStr(Date.now()) + ' ' + text);
+  if (net.lines.length > 160) net.lines.splice(0, net.lines.length - 160);
+  renderDiag();
+}
+
+function enableBust() {
+  if (settings.bust) return;
+  settings.bust = true; saveSettings(); net.autoBust = Date.now();
+  diag('cache bypass turned ON (saved in settings; switch off in ⚙)');
+  if (!$('#settings').hidden) renderSettings();
+}
+
+// Is a cache serving old plays/clock? Fetch the same data normally and with a unique parameter, then compare.
+async function probeGame() {
+  live.lastProbe = Date.now();
+  const id = state.gameId;
+  if (settings.bust) { diag('PROBE skipped: cache bypass is already on, so a long pause is a real stoppage (review, injury) or ESPN is not publishing'); return; }
+  net.probes++;
+  const shown = state.plays.length, page = Math.floor(shown / PAGE) + 1;
+  const get = bust => Promise.all([getJSON(coreUrl(id, 'status'), 'status', { bust }), getJSON(coreUrl(id, 'plays?limit=' + PAGE + '&page=' + page), 'plays', { bust })])
+    .then(([st, pg]) => ({ count: pg.count, last: pg.items?.at(-1)?.id || '', clock: st.displayClock, period: st.period }));
+  try {
+    const [a, b] = await Promise.all([get(false), get(true)]);
+    if (id !== state.gameId) return;
+    const f = x => x.count + ' plays, last ' + (x.last || '-') + ', Q' + x.period + ' ' + x.clock;
+    if (a.count !== b.count || a.last !== b.last || a.clock !== b.clock) {
+      diag('PROBE normal: ' + f(a) + ' | fresh: ' + f(b) + ' -> STALE CACHE: a cache between here and ESPN is serving old data');
+      enableBust();
+      loadPBP();
+    } else if (a.count > shown) {
+      diag('PROBE server has ' + a.count + ' plays but the page shows ' + shown + ' -> refreshing everything');
+      live.lastBox = 0; loadPBP();
+    } else {
+      diag('PROBE same data both ways (' + f(a) + '): no caching problem found, so this is probably a real stoppage');
+    }
+  } catch (e) { diag('PROBE failed: ' + e.message); }
+}
+
+const boardSig = events => (events || []).map(parseEvent).map(g => [g.id, g.state, g.detail, g.away?.score, g.home?.score].join(':')).join('|');
+async function probeScoreboard() {
+  net.lastSbProbe = Date.now();
+  if (settings.bust) { diag('PROBE scoreboard skipped: cache bypass is already on'); return; }
+  net.probes++;
+  const url = API + '/scoreboard' + (state.date ? '?dates=' + state.date : '');
+  try {
+    const [a, b] = await Promise.all([getJSON(url, 'scoreboard', { bust: false }), getJSON(url, 'scoreboard', { bust: true })]);
+    if (boardSig(a.events) === boardSig(b.events)) { diag('PROBE scoreboard: same both ways, no caching problem found'); return; }
+    diag('PROBE scoreboard: normal and fresh copies differ -> STALE CACHE: a cache between here and ESPN is serving old scores');
+    enableBust();
+    loadScoreboard();
+  } catch (e) { diag('PROBE scoreboard failed: ' + e.message); }
+}
+
+// Fetch everything now, bypassing caches for this refresh (the "tap to refresh" and "Refresh now" actions)
+function refreshNow() {
+  diag('MANUAL refresh: full update, caches bypassed');
+  net.bustOnce = true;
+  const jobs = [loadScoreboard()];
+  if (state.view === 'game' && state.gameId) { live.lastBox = 0; jobs.push(loadPBP()); }
+  else if (listing()) { for (const e of leaders.values()) if (!e.final) e.at = 0; jobs.push(loadLeaders()); }
+  Promise.allSettled(jobs).then(() => (net.bustOnce = false));
+}
+
+// Safety net: if a polling loop has no timer pending and nothing started lately, it died silently: restart it
+function watchdog() {
+  const now = Date.now();
+  if (document.hidden || now - net.lastWatch < NET.watchMs) return;
+  net.lastWatch = now;
+  const dead = k => !due[k] && now - (net.started[k] || 0) > NET.stuckMs;
+  if (state.view === 'game' && state.gameId && state.gameState !== 'post' && dead('pbp')) { diag('WATCHDOG: game updates had stopped; restarting them'); loadPBP(); }
+  if (state.games.some(g => g.state === 'in' || g.state === 'pre') && dead('sb')) { diag('WATCHDOG: score updates had stopped; restarting them'); loadScoreboard(); }
+  if (listing() && state.games.some(g => g.state === 'in') && dead('ld')) { diag('WATCHDOG: leaderboard updates had stopped; restarting them'); loadLeaders(); }
+}
+
+function diagReport() {
+  const now = Date.now(), ago = t => Math.round((now - t) / 1000) + 's ago';
+  const c = navigator.connection;
+  const pend = k => (due[k] ? 'in ' + Math.max(0, Math.round((due[k].at - now) / 1000)) + 's' : 'none');
+  const changed = Object.entries(settings).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(DEFAULTS[k])).map(([k, v]) => k + '=' + JSON.stringify(v));
+  return [
+    'NBA Gameday diagnostics · ' + new Date().toString(),
+    'page: ' + location.href,
+    'browser: ' + navigator.userAgent,
+    'network: online=' + navigator.onLine + ' · tab ' + document.visibilityState + ' · connection ' + (c ? (c.effectiveType || '?') + ', rtt ' + (c.rtt ?? '?') + 'ms' + (c.saveData ? ', data saver on' : '') : 'unknown'),
+    'view: ' + (state.view === 'game' && state.gameId ? 'game ' + state.gameId + ' (' + (state.gameState || '?') + ')' : state.view) +
+      ' · next updates: game ' + pend('pbp') + ', scores ' + pend('sb') + ', leaders ' + pend('ld'),
+    'settings: ' + (changed.join(' ') || 'defaults'),
+    'requests: ' + net.ok + ' ok · ' + net.fail + ' failed · ' + net.timeouts + ' timed out · ' + net.probes + ' cache probes · cache bypass ' +
+      (settings.bust ? 'ON' + (net.autoBust ? ' (turned on automatically ' + clockStr(net.autoBust) + ')' : '') : net.bustOnce ? 'once' : 'off'),
+    'game data: last change ' + (state.gameId ? ago(live.changedAt) + (live.stalled ? ' (STALLED)' : '') : 'n/a') +
+      ' · lightweight updates ' + (!settings.lite ? 'off' : now < live.liteOff ? 'paused ' + Math.round((live.liteOff - now) / 1000) + 's' : 'on'),
+    'scoreboard: last change ' + ago(net.sbChangedAt),
+    '--- log, oldest first (* = cache bypassed) ---',
+    ...net.lines,
+  ].join('\n');
+}
+function renderDiag() {
+  if ($('#settings').hidden || !$('#diag').open) return;
+  $('#diagText').textContent = diagReport();
+}
 
 function team(c) {
   const t = c.team || {};
@@ -554,6 +698,7 @@ function buildBox(s) {
 // ---------------------------------------------------------------- scoreboard
 async function loadScoreboard() {
   stop('sb');
+  net.started.sb = Date.now();
   let delay = 0;
   try {
     const d = await getJSON(API + '/scoreboard' + (state.date ? '?dates=' + state.date : ''), 'scoreboard');
@@ -564,6 +709,8 @@ async function loadScoreboard() {
     if (!state.date && state.dayDate) state.todayDate = state.dayDate;
     state.sbError = false;
     state.games = (d.events || []).map(parseEvent);
+    const sbSig = boardSig(d.events);
+    if (sbSig !== net.sbSig) { net.sbSig = sbSig; net.sbChangedAt = Date.now(); }
     // the watched game is refreshed more often than the scoreboard: keep our fresher score/clock on its tile
     const sel = state.view === 'game' && state.detail && state.games.find(g => g.id === state.gameId);
     if (sel && state.away && state.home) {
@@ -574,6 +721,10 @@ async function loadScoreboard() {
     renderListing();
     if (state.games.some(g => g.state === 'in')) delay = sec('others');
     else if (state.games.some(g => g.state === 'pre')) delay = MS.preSb;
+    else if (!state.date) delay = NET.idleSb;          // today, all final (or no games): notice when new games appear
+    // scores unchanged for minutes while games are being played? check whether a cache is serving old scores
+    const active = state.games.filter(g => g.state === 'in' && !/halftime|^end of/i.test(g.detail));
+    if (!state.date && active.length && Date.now() - net.sbChangedAt > NET.sbStallMs && Date.now() - net.lastSbProbe > NET.sbProbeGap) probeScoreboard();
   } catch (e) {
     state.sbError = true;
     setStatus(viewStatus(), 'Couldn’t load scoreboard (' + e.message + '). Retrying…', true);
@@ -675,23 +826,37 @@ async function loadPBP() {
   stop('pbp');
   const id = state.gameId;
   if (!id || state.view !== 'game') return;
+  net.started.pbp = Date.now();
   let delay = 0, lite = false;
   try {
-    lite = settings.lite && live.liteFails < 2 && state.gameState === 'in' && live.lastBox > 0 &&
+    lite = settings.lite && Date.now() >= live.liteOff && state.gameState === 'in' && live.lastBox > 0 &&
       !(live.dirty && Date.now() - live.lastBox >= sec('box'));
     if (lite) await tickLite(id); else await tickFull(id);
     if (id !== state.gameId) return;
-    live.liteFails = 0;
+    if (lite) live.liteFails = 0;                     // only a lightweight success clears lightweight failures
     const sig = (state.plays.at(-1)?.id || '') + '|' + state.clock + '|' + state.statusName;
-    live.idle = sig === live.sig ? live.idle + 1 : 0;
+    const changed = sig !== live.sig;
+    if (changed) live.changedAt = Date.now();
+    live.idle = changed ? 0 : live.idle + 1;
     live.sig = sig;
     delay = nextDelay();
+    // nothing new for a while while play should be going on (not a break): possibly stale data
+    live.stalled = state.gameState === 'in' && (live.mode === 'live' || live.mode === 'Play stopped') && Date.now() - live.changedAt > NET.stallMs;
+    diag('TICK ' + (lite ? 'lite' : 'full') + ' ' + (changed ? 'changed' : 'no change') + ' · ' + state.plays.length + ' plays · ' + state.detail +
+      ' · ' + state.away?.score + '–' + state.home?.score + (live.stalled ? ' · STALLED' : ''));
+    if (live.stalled && Date.now() - live.lastProbe > NET.probeGap) probeGame();
     setStatus('#status', state.gameState === 'in' ? liveStatus(delay)
       : state.gameState === 'pre' ? 'Game hasn’t started yet.' : 'Final.');
+    $('#status').classList.toggle('tap', live.stalled);
   } catch (e) {
     if (id !== state.gameId) return;
-    if (lite) { live.liteFails++; delay = sec('live'); }   // after 2 failures in a row, fall back to full summaries
-    else { setStatus('#status', 'Couldn’t load game (' + e.message + '). Retrying…', true); delay = MS.err; }
+    diag('TICK ' + (lite ? 'lite' : 'full') + ' FAILED: ' + e.message);
+    if (lite) {
+      // two failures in a row: use full updates for a while (a full success must not undo this, or the failures would repeat forever)
+      if (++live.liteFails >= 2) { live.liteFails = 0; live.liteOff = Date.now() + NET.liteOffMs; diag('lightweight updates failed twice: using full updates for ' + NET.liteOffMs / 60000 + ' min'); }
+      delay = sec('live');
+      setStatus('#status', 'Live · last refresh failed (' + e.message + '), retrying…', true);
+    } else { setStatus('#status', 'Couldn’t load game (' + e.message + '). Retrying…', true); delay = MS.err; }
   }
   if (delay && !document.hidden && state.view === 'game') sched('pbp', loadPBP, delay);
 }
@@ -762,8 +927,10 @@ function nextDelay() {
   if (live.idle > 0) { live.mode = 'Play stopped'; return Math.max(base, Math.min(30000, base * (1 + live.idle))); }
   return base;
 }
-const liveStatus = delay => 'Live · updated ' + new Date().toLocaleTimeString() + ' · ' +
-  (live.mode === 'live' ? 'refreshing every ' + delay / 1000 + 's' : live.mode + ', checking every ' + delay / 1000 + 's');
+// "checked" = when we last asked ESPN; the second part says when the data last actually changed, if that was a while ago
+const liveStatus = delay => 'Live · checked ' + new Date().toLocaleTimeString() + ' · ' +
+  (live.mode === 'live' ? 'every ' + delay / 1000 + 's' : live.mode + ', checking every ' + delay / 1000 + 's') +
+  (live.stalled ? ' · no new plays since ' + new Date(live.changedAt).toLocaleTimeString() + ' · tap to refresh' : '');
 
 function syncStrip(detail) {
   const g = state.games.find(x => x.id === state.gameId);
@@ -1151,6 +1318,7 @@ async function pool(items, n, fn) {
 async function loadLeaders() {
   stop('ld');
   if (!listing()) return;
+  net.started.ld = Date.now();
   const date = state.date;
   const started = state.games.filter(g => g.state !== 'pre');
   const todo = started.filter(g => {
@@ -1339,7 +1507,7 @@ const fmtDay = d => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { mo
 const rowObj = (cols, r) => Object.fromEntries(cols.map((c, i) => [c, r[i]]));
 
 async function seasonFile(name) {
-  if (!seasonData[name]) seasonData[name] = await getJSON('data/' + name, null, 'no-cache');   // GitHub Pages sends ETags
+  if (!seasonData[name]) seasonData[name] = await getJSON('data/' + name, null, { cache: 'no-cache' });   // GitHub Pages sends ETags
   return seasonData[name];
 }
 
@@ -1519,7 +1687,7 @@ function renderSettings() {
     lab.append(sel);
     box.append(lab);
   }
-  for (const [k, text] of [['breaks', 'Slow down during timeouts & breaks'], ['lite', 'Lightweight play updates']]) {
+  for (const [k, text] of [['breaks', 'Slow down during timeouts & breaks'], ['lite', 'Lightweight play updates'], ['bust', 'Bypass caches (if scores stall)']]) {
     const lab = el('label', 'ck');
     const cb = el('input'); cb.type = 'checkbox'; cb.checked = settings[k];
     cb.onchange = () => saveSetting(k, cb.checked);
@@ -1545,6 +1713,7 @@ function renderSettings() {
   const reset = el('button', null, 'Defaults');
   reset.onclick = () => { Object.assign(settings, DEFAULTS); saveSettings(); renderSettings(); renderGames(); renderListing(); retime(); };
   box.append(reset);
+  renderDiag();
   renderUsage();
 }
 
@@ -1788,12 +1957,37 @@ const syncOrder = () => ($('#order').textContent = state.newest ? 'Newest first'
 window.addEventListener('popstate', () => applyHash(false));
 
 // pause all polling while the tab is hidden; refresh immediately on return
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { Object.keys(timers).forEach(stop); return; }
+function resume(why) {
+  diag(why);
   loadScoreboard();
   if (state.view === 'game' && state.gameId) loadPBP();
   if (listing()) loadLeaders();
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { diag('tab hidden: polling paused'); Object.keys(timers).forEach(stop); return; }
+  resume('tab visible: refreshing');
 });
+window.addEventListener('online', () => resume('network back online: refreshing'));
+window.addEventListener('offline', () => diag('network offline'));
+window.addEventListener('pageshow', e => { if (e.persisted) resume('page restored from the browser cache: refreshing'); });
+setInterval(watchdog, 1000);
+
+// diagnostics panel
+$('#diag').addEventListener('toggle', renderDiag);
+$('#diagRefresh').onclick = refreshNow;
+$('#status').onclick = () => { if (live.stalled) refreshNow(); };
+$('#diagCopy').onclick = async () => {
+  const text = diagReport();
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch {
+    try {                                              // older browsers: select the text and use the copy command
+      const range = document.createRange(); range.selectNodeContents($('#diagText'));
+      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+      ok = document.execCommand('copy');
+    } catch { /* manual copy */ }
+  }
+  $('#diagMsg').textContent = ok ? 'Copied' : 'Select the text above and copy it';
+};
 
 // restore from the URL, e.g. #d=20261122&g=401704123&t=box  or  #v=leaders&d=20261122
 measureHeader();
