@@ -53,6 +53,9 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px so
 #settings{margin:.1rem 0 .6rem;padding:.55rem .75rem .7rem;max-height:70vh;overflow-y:auto;font-size:13px;background:var(--card);border:1px solid var(--muted);border-top:3px solid var(--accent);border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.18)}
 #settings .sethead{display:flex;align-items:center;justify-content:space-between;margin:0 0 .45rem}
 #settings .sethead h2{font-size:13px;margin:0}
+#settings .sethb{display:inline-flex;gap:.4rem}
+#update{display:flex;align-items:center;justify-content:center;gap:.7rem;background:var(--accent);color:#fff;padding:.3rem .6rem;font-size:13px}
+#update button{background:#fff;color:#111;border-color:#fff}
 #settings select,#settings button{background:var(--bg)}
 #settings button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
 .setgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.35rem .9rem;align-items:center}
@@ -262,6 +265,7 @@ footer{font-size:11px;color:var(--muted);text-align:center;padding:.5rem 0 1.5re
 </head>
 <body>
 <header>
+  <div id="update" hidden role="status"><span>A newer version of this page is available.</span><button id="updateBtn">Reload</button></div>
   <div class="wrap">
     <div class="bar">
       <h1><a href="./" id="logo" title="Home: all games and top performers">🏀<span class="lt"> NBA Gameday</span></a></h1>
@@ -280,7 +284,7 @@ footer{font-size:11px;color:var(--muted);text-align:center;padding:.5rem 0 1.5re
       <button id="gear" aria-label="Settings" aria-expanded="false" aria-controls="settings" title="Refresh speed &amp; data usage">⚙</button>
     </div>
     <div id="settings" hidden role="region" aria-label="Refresh speed and data usage">
-      <div class="sethead"><h2>Refresh speed &amp; data usage</h2><button id="setClose" aria-label="Close settings">✕</button></div>
+      <div class="sethead"><h2>Refresh speed &amp; data usage</h2><span class="sethb"><button id="setReload" title="Reload the page">↻ Reload</button><button id="setClose" aria-label="Close settings">✕</button></span></div>
       <div class="setgrid" id="setControls"></div>
       <div id="usage"></div>
       <details id="diag">
@@ -452,7 +456,7 @@ async function getJSON(url, kind, opts = {}) {
     store.set('nbapbp.usage', usage.total);
     if (kind) { SIZE[kind] = Math.round(0.7 * SIZE[kind] + 0.3 * bytes); store.set('nbapbp.sizes', SIZE); }
     if (!$('#settings').hidden) renderUsage();
-    net.ok++;
+    net.ok++; net.lastOk = Date.now();
     diag('GET ' + label + ' ' + r.status + ' ' + fmtB(bytes) + ' ' + (Date.now() - t0) + 'ms');
     return JSON.parse(text);
   } catch (e) {
@@ -474,9 +478,12 @@ const NET = { timeout: 15000, timeoutBig: 25000,      // per request (the full g
   sbStallMs: 240000, sbProbeGap: 600000,             // scoreboard: same, for scores on the cards
   watchMs: 20000, stuckMs: 60000,                    // watchdog: how often it looks, how long a loop may be idle with no timer
   liteOffMs: 300000,                                 // after two failed lightweight updates, use full updates this long
+  suspendMs: 15000,                                  // a 1 s heartbeat that is this late means the page was frozen or suspended
+  updateMs: 1800000,                                 // look for a newer version of this page at most this often
   idleSb: 1800000 };                                 // today's games all final: look for new games this often
 const net = { lines: [], ok: 0, fail: 0, timeouts: 0, probes: 0, bustOnce: false, autoBust: 0,
-  started: {}, lastWatch: 0, sbSig: '', sbChangedAt: Date.now(), lastSbProbe: 0 };
+  started: {}, lastWatch: 0, sbSig: '', sbChangedAt: Date.now(), lastSbProbe: 0,
+  t0: Date.now(), lastOk: Date.now(), lastResume: 0, lastBeat: Date.now(), suspends: 0, lastGap: 0 };
 const clockStr = t => new Date(t).toLocaleTimeString([], { hour12: false });
 
 // A rolling log of requests and decisions, shown (and copyable) in ⚙ > Diagnostics
@@ -545,16 +552,53 @@ function refreshNow() {
 }
 
 // Safety net: if a polling loop has no timer pending and nothing started lately, it died silently: restart it
+// Is anything worth refreshing right now? (a live or upcoming game somewhere, or the open game not final)
+const needsPolling = () => (state.view === 'game' && state.gameId && state.gameState !== 'post') || state.games.some(g => g.state === 'in' || g.state === 'pre');
+
 function watchdog() {
-  const now = Date.now();
+  const now = Date.now(), gap = now - net.lastBeat;
+  net.lastBeat = now;
+  // The 1 s heartbeat ran far too late: the browser froze or suspended the page (an installed app in the background can be),
+  // and the events that should restart polling may not have fired. Refresh now.
+  if (gap > NET.suspendMs && !document.hidden) {
+    net.suspends++; net.lastGap = Math.round(gap / 1000);
+    diag('page was suspended for ' + net.lastGap + 's (no timers ran)');
+    if (needsPolling() && now - net.lastResume > 5000) resume('refreshing after the suspension');
+  }
   if (document.hidden || now - net.lastWatch < NET.watchMs) return;
   net.lastWatch = now;
+  checkForUpdate();
   const dead = k => !due[k] && now - (net.started[k] || 0) > NET.stuckMs;
   if (state.view === 'game' && state.gameId && state.gameState !== 'post' && dead('pbp')) { diag('WATCHDOG: game updates had stopped; restarting them'); loadPBP(); }
   if (state.games.some(g => g.state === 'in' || g.state === 'pre') && dead('sb')) { diag('WATCHDOG: score updates had stopped; restarting them'); loadScoreboard(); }
   if (listing() && state.games.some(g => g.state === 'in') && dead('ld')) { diag('WATCHDOG: leaderboard updates had stopped; restarting them'); loadLeaders(); }
 }
 
+// An installed or home-screen app has no reload button, and can keep running an old copy of this page for days.
+function reloadApp() { location.reload(); }
+const code = { hash: '', checked: 0, newer: false };
+const hashText = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16).padStart(8, '0'); };
+async function fetchCodeHash(fresh) {                   // fresh: revalidate with the server (a 304 when unchanged)
+  const r = await fetch(location.pathname, { cache: fresh ? 'no-cache' : 'force-cache' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return hashText(await r.text());
+}
+async function checkForUpdate(force) {
+  const now = Date.now();
+  if (!code.hash || code.newer || (!force && now - code.checked < NET.updateMs)) return;
+  code.checked = now;
+  try {
+    const h = await fetchCodeHash(true);
+    if (h !== code.hash) { code.newer = true; $('#update').hidden = false; measureHeader(); diag('NEW VERSION of this page is available (' + code.hash + ' -> ' + h + ')'); }
+  } catch (e) { diag('version check failed: ' + e.message); }
+}
+
+function appMode() {
+  const mode = ['standalone', 'fullscreen', 'minimal-ui', 'browser'].find(m => typeof matchMedia === 'function' && matchMedia('(display-mode: ' + m + ')').matches) || 'unknown';
+  const nav = (typeof performance !== 'undefined' && performance.getEntriesByType?.('navigation')?.[0]?.type) || '?';
+  return 'display ' + mode + (navigator.standalone ? ' (iOS home-screen app)' : '') + ' · opened by ' + nav +
+    (document.referrer.startsWith('android-app://') ? ' from the installed app' : '') + (document.wasDiscarded ? ' · restored after being discarded' : '');
+}
 function diagReport() {
   const now = Date.now(), ago = t => Math.round((now - t) / 1000) + 's ago';
   const c = navigator.connection;
@@ -564,6 +608,8 @@ function diagReport() {
     'NBA Gameday diagnostics · ' + new Date().toString(),
     'page: ' + location.href,
     'browser: ' + navigator.userAgent,
+    'app: ' + appMode() + ' · page age ' + Math.round((now - net.t0) / 60000) + ' min · code ' + (code.hash || '?') + (code.newer ? ' (newer version available)' : '') +
+      ' · suspensions ' + net.suspends + (net.suspends ? ' (last ' + net.lastGap + 's)' : ''),
     'network: online=' + navigator.onLine + ' · tab ' + document.visibilityState + ' · connection ' + (c ? (c.effectiveType || '?') + ', rtt ' + (c.rtt ?? '?') + 'ms' + (c.saveData ? ', data saver on' : '') : 'unknown'),
     'view: ' + (state.view === 'game' && state.gameId ? 'game ' + state.gameId + ' (' + (state.gameState || '?') + ')' : state.view) +
       ' · next updates: game ' + pend('pbp') + ', scores ' + pend('sb') + ', leaders ' + pend('ld'),
@@ -2391,10 +2437,18 @@ window.addEventListener('popstate', () => applyHash(false));
 
 // pause all polling while the tab is hidden; refresh immediately on return
 function resume(why) {
+  net.lastResume = Date.now();
   diag(why);
   loadScoreboard();
   if (state.view === 'game' && state.gameId) loadPBP();
   if (listing()) loadLeaders();
+  checkForUpdate();
+}
+// softer triggers (window focus, the browser's resume event): only when nothing has succeeded for a while
+function resumeIfIdle(why) {
+  const now = Date.now();
+  if (document.hidden || !needsPolling() || now - net.lastResume < 30000 || now - net.lastOk < 20000) return;
+  resume(why);
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { diag('tab hidden: polling paused'); Object.keys(timers).forEach(stop); return; }
@@ -2403,11 +2457,17 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('online', () => resume('network back online: refreshing'));
 window.addEventListener('offline', () => diag('network offline'));
 window.addEventListener('pageshow', e => { if (e.persisted) resume('page restored from the browser cache: refreshing'); });
+window.addEventListener('focus', () => resumeIfIdle('window focused: refreshing'));
+document.addEventListener('freeze', () => diag('page frozen by the browser'));          // Page Lifecycle API (Chromium)
+document.addEventListener('resume', () => resumeIfIdle('page resumed after being frozen: refreshing'));
 setInterval(watchdog, 1000);
 
 // diagnostics panel
 $('#diag').addEventListener('toggle', renderDiag);
 $('#diagRefresh').onclick = refreshNow;
+$('#setReload').onclick = () => reloadApp();
+$('#updateBtn').onclick = () => reloadApp();
+fetchCodeHash(false).then(h => { code.hash = h; diag('code version ' + h); }).catch(() => {});   // what is running now, to spot a newer one later
 $('#status').onclick = () => { if (live.stalled) refreshNow(); };
 $('#diagCopy').onclick = async () => {
   const text = diagReport();

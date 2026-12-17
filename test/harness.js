@@ -25,6 +25,7 @@ export const HANG = Symbol('hang');
 // Same-origin data files (the page fetches them relative: data/season-best.json) route as `data:<file>`.
 const routeKey = url => {
   const u = new URL(url, 'https://nsanders.me/nba-gameday/');
+  if (u.hostname === 'nsanders.me' && u.pathname.replace(/index\.html$/, '') === '/nba-gameday/') return 'page';      // the page's own HTML
   if (u.hostname === 'nsanders.me' && u.pathname.includes('/data/')) return 'data:' + u.pathname.split('/data/')[1];
   const core = u.pathname.match(/\/events\/(\d+)\/competitions\/\d+\/(plays|status)$/);
   if (core) return 'core:' + core[2] + ':' + core[1];
@@ -41,7 +42,7 @@ function page(all, q) {
 
 // Default hash opens the live OKC@MIA game (the page itself lands on home); pass hash: '' for home, '#v=game' for the games grid.
 export async function boot({ hash = '#g=401910030', routes = defaultRoutes(), storage = {} } = {}) {
-  const calls = [], delays = [];
+  const calls = [], delays = [], pageCalls = [];
   let closed = false;
   const dom = new JSDOM(HTML, {
     url: 'https://nsanders.me/nba-gameday/' + hash,
@@ -54,6 +55,12 @@ export async function boot({ hash = '#g=401910030', routes = defaultRoutes(), st
       w.fetch = async (url, opts) => {
         if (closed) return new Promise(() => {});        // window closed: leave the request hanging
         const key = routeKey(String(url));
+        if (key === 'page') {                           // routes.page: HTML text, or a function returning it; absent = 404
+          pageCalls.push({ opts, url: String(url) });
+          const html = typeof routes.page === 'function' ? routes.page() : routes.page;
+          if (typeof html !== 'string') return { ok: false, status: 404, text: async () => '' };
+          return { ok: true, status: 200, headers: { get: () => null }, text: async () => html };
+        }
         calls.push({ key, opts, url: String(url) });
         let name = routes[key];
         // a route may be a function (URL, fetch options) -> fixture name | body | HANG, to simulate stale or hung responses
@@ -73,7 +80,7 @@ export async function boot({ hash = '#g=401910030', routes = defaultRoutes(), st
   const close = w.close.bind(w);
   w.close = () => { closed = true; close(); };
   const app = {
-    window: w, document: w.document, calls, delays, routes,
+    window: w, document: w.document, calls, pageCalls, delays, routes,
     $: s => w.document.querySelector(s),
     $$: s => [...w.document.querySelectorAll(s)],
     // top-level `const`/`function`s in the page script live in the global lexical scope; eval reaches them

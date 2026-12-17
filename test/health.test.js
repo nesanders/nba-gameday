@@ -183,3 +183,109 @@ test('diagnostics panel: report with environment and request log, live updates, 
   assert.match(copied, /--- log, oldest first/);
   assert.match(copied, /requests: \d+ ok · 0 failed/);
 });
+
+// ---------------------------------------------------------------- installed / home-screen app: suspension, reload, old code
+test('a page that was suspended (its heartbeat ran late) refreshes itself when it wakes up', async () => {
+  const app = await gameApp();
+  app.eval('net.lastBeat = Date.now() - 120000; net.lastResume = 0');
+  await app.settle(() => app.calls.some(c => c.key === 'scoreboard') && /refreshing after the suspension/.test(app.eval('diagReport()')), 3000);
+  const report = app.eval('diagReport()');
+  assert.match(report, /page was suspended for 1[12]\ds \(no timers ran\)/);
+  assert.match(report, /suspensions 1 \(last 1[12]\ds\)/);
+  assert.ok(app.calls.some(c => c.key === 'core:status:' + G || c.key === 'summary:' + G), 'the game was refreshed too');
+});
+
+test('a suspension right after a normal resume does not refresh twice', async () => {
+  const app = await gameApp();
+  app.eval('net.lastBeat = Date.now() - 120000; net.lastResume = Date.now()');     // visibilitychange already refreshed a moment ago
+  await app.settle(() => /page was suspended/.test(app.eval('diagReport()')), 3000);
+  assert.equal(app.calls.length, 0);
+  // hidden pages are not counted: browsers throttle their timers on purpose
+  const hidden = await gameApp();
+  Object.defineProperty(hidden.document, 'hidden', { value: true, configurable: true });
+  hidden.eval('net.lastBeat = Date.now() - 120000');
+  await sleep(1300);
+  assert.equal(hidden.eval('net.suspends'), 0);
+});
+
+test('window focus and the browser’s resume event refresh only when nothing has succeeded for a while', async () => {
+  const app = await gameApp();
+  const fire = (target, type) => target.dispatchEvent(new app.window.Event(type));
+  fire(app.window, 'focus');                                                       // data is fresh: nothing to do
+  assert.equal(app.calls.length, 0);
+  app.eval('net.lastOk = Date.now() - 60000; net.lastResume = 0');
+  fire(app.window, 'focus');
+  assert.match(app.eval('diagReport()'), /window focused: refreshing/);
+  await app.settle(() => app.calls.some(c => c.key === 'scoreboard'));
+  app.calls.length = 0;
+  app.eval('net.lastOk = Date.now() - 60000');                                     // but not again within 30 s
+  fire(app.window, 'focus'); fire(app.document, 'resume');
+  assert.equal(app.calls.length, 0);
+  app.eval('net.lastResume = 0');
+  fire(app.document, 'resume');
+  assert.match(app.eval('diagReport()'), /page resumed after being frozen: refreshing/);
+  fire(app.document, 'freeze');
+  assert.match(app.eval('diagReport()'), /page frozen by the browser/);
+  // a finished game with nothing live anywhere is left alone
+  const done = await boot({ hash: '#g=401910029', routes: { ...defaultRoutes(), scoreboard: { ...fixture('scoreboard'), events: fixture('scoreboard').events.filter(e => e.status.type.state === 'post') } } });
+  await done.settle(() => done.$('#status').textContent === 'Final.');
+  done.calls.length = 0;
+  done.eval('net.lastOk = Date.now() - 60000; net.lastResume = 0');
+  done.window.dispatchEvent(new done.window.Event('focus'));
+  assert.equal(done.calls.length, 0);
+});
+
+test('a long-lived page notices a newer version of itself and offers a reload', async () => {
+  let html = '<html><body>version 1</body></html>';
+  const app = await gameApp({ routes: { ...defaultRoutes(), page: () => html } });
+  await app.settle(() => app.eval('code.hash') !== '');
+  assert.equal(app.pageCalls[0].opts.cache, 'force-cache', 'at load: what is cached, no extra download');
+  assert.equal(app.$('#update').hidden, true);
+  assert.equal(app.pageCalls.length, 1, 'no further requests while nothing is due');
+  await app.eval('checkForUpdate(true)');                                          // unchanged: stays quiet
+  assert.equal(app.$('#update').hidden, true);
+  assert.equal(app.pageCalls.at(-1).opts.cache, 'no-cache', 'revalidates with the server');
+  html = '<html><body>version 2</body></html>';
+  await app.eval('checkForUpdate(true)');
+  assert.equal(app.$('#update').hidden, false);
+  assert.match(app.$('#update').textContent, /newer version/);
+  assert.match(app.eval('diagReport()'), /NEW VERSION of this page is available/);
+  assert.match(app.eval('diagReport()'), /code [0-9a-f]{8} \(newer version available\)/);
+  app.eval('reloadApp = () => { window.__reloads = (window.__reloads || 0) + 1; }');
+  app.$('#updateBtn').click();
+  assert.equal(app.window.__reloads, 1);
+  const n = app.pageCalls.length;
+  await app.eval('checkForUpdate(true)');
+  assert.equal(app.pageCalls.length, n, 'once it has noticed, it stops asking');
+});
+
+test('version checks are rate limited and never break the page if the check fails', async () => {
+  const app = await gameApp();                                                     // no `page` route: the page cannot read itself
+  await sleep(50);
+  assert.equal(app.eval('code.hash'), '');
+  await app.eval('checkForUpdate(true)');
+  assert.equal(app.$('#update').hidden, true);
+  const pages = await gameApp({ routes: { ...defaultRoutes(), page: 'same' } });
+  await pages.settle(() => pages.eval('code.hash') !== '');
+  const before = pages.pageCalls.length;
+  await pages.eval('checkForUpdate()');                                            // first check is due...
+  await pages.eval('checkForUpdate()');                                            // ...the second is within NET.updateMs
+  assert.equal(pages.pageCalls.length - before, 1);
+});
+
+test('the settings panel has a Reload button for apps without one', async () => {
+  const app = await gameApp();
+  app.eval('reloadApp = () => { window.__reloads = (window.__reloads || 0) + 1; }');
+  app.$('#gear').click();
+  assert.equal(app.$('#setReload').textContent, '↻ Reload');
+  app.$('#setReload').click();
+  assert.equal(app.window.__reloads, 1);
+});
+
+test('diagnostics say how the app is running: installed or in a tab, how it was opened, how old, which code', async () => {
+  const app = await gameApp();
+  assert.match(app.eval('diagReport()'), /app: display unknown · opened by \S+ · page age \d+ min · code \? · suspensions 0\n/);
+  app.window.matchMedia = q => ({ matches: /standalone/.test(q), addEventListener() {} });
+  Object.defineProperty(app.document, 'referrer', { value: 'android-app://com.vivaldi.browser', configurable: true });
+  assert.match(app.eval('diagReport()'), /app: display standalone · opened by \S+ from the installed app/);
+});
