@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { JSDOM } from 'jsdom';
+import { JSDOM, VirtualConsole } from 'jsdom';
 import { afterEach } from 'node:test';
 
 const open = new Set();
@@ -41,17 +41,30 @@ function page(all, q) {
 }
 
 // Default hash opens the live OKC@MIA game (the page itself lands on home); pass hash: '' for home, '#v=game' for the games grid.
-export async function boot({ hash = '#g=401910030', routes = defaultRoutes(), storage = {} } = {}) {
-  const calls = [], delays = [], pageCalls = [];
-  let closed = false;
+// sw: { regs: [{ scope, script }], controlled, caches: [names] } fakes the service worker API; session presets sessionStorage.
+export async function boot({ hash = '#g=401910030', routes = defaultRoutes(), storage = {}, session = {}, sw = null } = {}) {
+  const calls = [], delays = [], pageCalls = [], swLog = { unregistered: [], deleted: [] };
+  let closed = false, reloads = 0;
+  // jsdom cannot navigate: location.reload() reports "Not implemented: navigation"; count those as reloads
+  const vc = new VirtualConsole().sendTo(console, { omitJSDOMErrors: true });
+  vc.on('jsdomError', e => { if (/Not implemented: navigation/.test(e.message)) reloads++; else console.error(e); });
   const dom = new JSDOM(HTML, {
     url: 'https://nsanders.me/nba-gameday/' + hash,
+    virtualConsole: vc,
     runScripts: 'dangerously',
     pretendToBeVisual: true,
     beforeParse(w) {
       const st = w.setTimeout.bind(w);
       w.setTimeout = (fn, ms, ...rest) => { if (fn?.name) delays.push({ fn: fn.name, ms }); return st(fn, ms, ...rest); };   // named polling functions only
       for (const [k, v] of Object.entries(storage)) w.localStorage.setItem(k, JSON.stringify(v));
+      for (const [k, v] of Object.entries(session)) w.sessionStorage.setItem(k, v);
+      if (sw) {
+        Object.defineProperty(w.navigator, 'serviceWorker', { configurable: true, value: {
+          controller: sw.controlled ? { state: 'activated' } : null,
+          getRegistrations: async () => sw.error ? Promise.reject(new Error(sw.error)) : sw.regs.map(r => ({ scope: r.scope, active: { scriptURL: r.script },
+            unregister: async () => { swLog.unregistered.push(r.scope); return true; } })) } });
+        w.caches = { keys: async () => sw.caches || [], delete: async n => { swLog.deleted.push(n); return true; } };
+      }
       w.fetch = async (url, opts) => {
         if (closed) return new Promise(() => {});        // window closed: leave the request hanging
         const key = routeKey(String(url));
@@ -80,7 +93,7 @@ export async function boot({ hash = '#g=401910030', routes = defaultRoutes(), st
   const close = w.close.bind(w);
   w.close = () => { closed = true; close(); };
   const app = {
-    window: w, document: w.document, calls, pageCalls, delays, routes,
+    window: w, document: w.document, calls, pageCalls, delays, routes, swLog, reloads: () => reloads,
     $: s => w.document.querySelector(s),
     $$: s => [...w.document.querySelectorAll(s)],
     // top-level `const`/`function`s in the page script live in the global lexical scope; eval reaches them

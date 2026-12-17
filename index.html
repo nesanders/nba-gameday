@@ -56,6 +56,7 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px so
 #settings .sethb{display:inline-flex;gap:.4rem}
 #update{display:flex;align-items:center;justify-content:center;gap:.7rem;background:var(--accent);color:#fff;padding:.3rem .6rem;font-size:13px}
 #update button{background:#fff;color:#111;border-color:#fff}
+#note{display:flex;align-items:center;justify-content:center;gap:.7rem;background:var(--card);border-bottom:1px solid var(--line);padding:.3rem .6rem;font-size:13px}
 #settings select,#settings button{background:var(--bg)}
 #settings button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
 .setgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.35rem .9rem;align-items:center}
@@ -265,6 +266,7 @@ footer{font-size:11px;color:var(--muted);text-align:center;padding:.5rem 0 1.5re
 </head>
 <body>
 <header>
+  <div id="note" hidden role="status"><span></span><button aria-label="Dismiss">✕</button></div>
   <div id="update" hidden role="status"><span>A newer version of this page is available.</span><button id="updateBtn">Reload</button></div>
   <div class="wrap">
     <div class="bar">
@@ -574,6 +576,54 @@ function watchdog() {
   if (listing() && state.games.some(g => g.state === 'in') && dead('ld')) { diag('WATCHDOG: leaderboard updates had stopped; restarting them'); loadLeaders(); }
 }
 
+// ---------------------------------------------------------------- foreign service workers
+// This app registers no service worker. Another page on the same origin can: a cache-first one registered with scope "/"
+// (e.g. the site root's PWA theme) controls this page too, and then serves a stored copy of the page and of every ESPN
+// response by URL, forever. That shows up as an app stuck on a weeks-old version with "old game days" that reloads don't
+// fix, and games whose "updates" succeed instantly with frozen data. A forced reload bypasses the worker once, which is
+// why changing browser privacy settings seemed to fix it. So: remove any worker covering this page, clear the caches, and
+// reload once (the page stays under the old worker's control until it navigates).
+const ss = {
+  get: k => { try { return sessionStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { sessionStorage.setItem(k, v); } catch { /* private mode */ } },
+  del: k => { try { sessionStorage.removeItem(k); } catch { /* private mode */ } },
+};
+function showNote(text) {
+  $('#note span').textContent = text;
+  $('#note').hidden = false;
+  measureHeader();
+}
+async function removeForeignServiceWorkers() {          // resolves true when it started a reload
+  net.sw = { regs: [], controlled: false, caches: [], removed: 0 };
+  const pending = ss.get('nbapbp.swnote');              // set just before our own reload: tell the user what happened
+  if (pending) { ss.del('nbapbp.swnote'); showNote(pending); }
+  try {
+    if (!('serviceWorker' in navigator)) return false;
+    const sw = navigator.serviceWorker, controlled = !!sw.controller;
+    const regs = (await sw.getRegistrations()).filter(r => location.href.startsWith(r.scope));
+    net.sw.controlled = controlled;
+    net.sw.regs = regs.map(r => r.scope + ' -> ' + ((r.active || r.waiting || r.installing)?.scriptURL || '?'));
+    if (!regs.length) return false;
+    diag('SERVICE WORKER covers this app: ' + net.sw.regs.join(', ') + (controlled ? ' (it served this page)' : '') + '; removing it');
+    await Promise.all(regs.map(r => r.unregister()));
+    net.sw.removed = regs.length;
+    if (typeof caches !== 'undefined' && caches.keys) {
+      net.sw.caches = await caches.keys();
+      await Promise.all(net.sw.caches.map(k => caches.delete(k)));
+    }
+    const msg = 'Removed a service worker from this website that was serving out-of-date copies of this app.';
+    if (controlled && !ss.get('nbapbp.swreload')) {      // once per tab session: never a reload loop
+      ss.set('nbapbp.swreload', '1'); ss.set('nbapbp.swnote', msg);
+      diag('reloading once to leave its control');
+      reloadApp();
+      return true;
+    }
+    if (controlled) diag('still under its control after a reload; not reloading again (reload by hand)');
+    showNote(msg);
+  } catch (e) { diag('service worker check failed: ' + e.message); }
+  return false;
+}
+
 // An installed or home-screen app has no reload button, and can keep running an old copy of this page for days.
 function reloadApp() { location.reload(); }
 const code = { hash: '', checked: 0, newer: false };
@@ -610,6 +660,7 @@ function diagReport() {
     'browser: ' + navigator.userAgent,
     'app: ' + appMode() + ' · page age ' + Math.round((now - net.t0) / 60000) + ' min · code ' + (code.hash || '?') + (code.newer ? ' (newer version available)' : '') +
       ' · suspensions ' + net.suspends + (net.suspends ? ' (last ' + net.lastGap + 's)' : ''),
+    'service workers: ' + (!net.sw ? 'not checked' : net.sw.removed ? 'REMOVED ' + net.sw.regs.join(', ') + ' · cleared caches: ' + (net.sw.caches.join(', ') || 'none') + (net.sw.controlled ? ' · it served this page' : '') : net.sw.controlled ? 'page is controlled by one (no registration found)' : 'none cover this page'),
     'network: online=' + navigator.onLine + ' · tab ' + document.visibilityState + ' · connection ' + (c ? (c.effectiveType || '?') + ', rtt ' + (c.rtt ?? '?') + 'ms' + (c.saveData ? ', data saver on' : '') : 'unknown'),
     'view: ' + (state.view === 'game' && state.gameId ? 'game ' + state.gameId + ' (' + (state.gameState || '?') + ')' : state.view) +
       ' · next updates: game ' + pend('pbp') + ', scores ' + pend('sb') + ', leaders ' + pend('ld'),
@@ -2466,6 +2517,7 @@ setInterval(watchdog, 1000);
 $('#diag').addEventListener('toggle', renderDiag);
 $('#diagRefresh').onclick = refreshNow;
 $('#setReload').onclick = () => reloadApp();
+$('#note button').onclick = () => { $('#note').hidden = true; measureHeader(); };
 $('#updateBtn').onclick = () => reloadApp();
 fetchCodeHash(false).then(h => { code.hash = h; diag('code version ' + h); }).catch(() => {});   // what is running now, to spot a newer one later
 $('#status').onclick = () => { if (live.stalled) refreshNow(); };
@@ -2484,7 +2536,8 @@ $('#diagCopy').onclick = async () => {
 
 // restore from the URL, e.g. #d=20261122&g=401704123&t=box  or  #v=leaders&d=20261122
 measureHeader();
-applyHash(true);
+// first make sure no foreign service worker is serving stale copies (it reloads once if one was in control)
+removeForeignServiceWorkers().then(reloading => { if (!reloading) applyHash(true); });
 </script>
 </body>
 </html>
