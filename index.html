@@ -212,7 +212,7 @@ th{font-weight:600;color:var(--muted);background:var(--card);cursor:help}
 .fl-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:.6rem}
 .fl-svg{width:100%;height:auto;display:block;touch-action:pan-y;user-select:none;-webkit-user-select:none}
 .fl-grid{stroke:var(--line);stroke-width:1}
-.fl-dash{stroke-dasharray:3 4}
+.fl-qline{stroke:var(--muted);stroke-width:1.2;stroke-dasharray:4 3;opacity:.8}
 .fl-axis{fill:var(--muted);font-size:12.5px}
 .fl-cursor{stroke:var(--fg);stroke-width:1;opacity:.55}
 .fl-mline{stroke:var(--fg);opacity:.85}
@@ -1364,8 +1364,17 @@ function chartAxes(f, H, ticks, sy) {
   const np = Math.max(f.periods, 4);                      // a live game still shows all four quarters on the axis
   for (let q = 1; q <= np; q++) {
     const x0 = timeX(pStart(q), f.T), x1 = timeX(pStart(q) + pLen(q), f.T);
-    if (q < np || np <= 4) g.append(svgEl('line', { class: 'fl-grid fl-dash', x1: n1(x1), x2: n1(x1), y1: 6, y2: H - 20 }));
     g.append(svgEl('text', { class: 'fl-axis', x: n1((x0 + x1) / 2), y: H - 5, 'text-anchor': 'middle' }, periodName(q)));
+  }
+  return g;
+}
+// vertical lines at every quarter boundary (and the end of regulation), drawn over the data so the fills can't hide them
+function quarterLines(f, Y0, Y1) {
+  const np = Math.max(f.periods, 4), g = svgEl('g');
+  for (let q = 1; q <= np; q++) {
+    if (q === np && np > 4) continue;                  // the end of the last overtime is the right edge of the plot
+    const x = n1(timeX(pStart(q) + pLen(q), f.T));
+    g.append(svgEl('line', { class: 'fl-qline', x1: x, x2: x, y1: Y0, y2: Y1 }));
   }
   return g;
 }
@@ -1383,7 +1392,7 @@ function scoreChart(f, c, away, home) {
   svg.append(chartAxes(f, H, ticks, sy));
   for (const [key, color] of [['a', c.a], ['h', c.h]])
     svg.append(svgEl('path', { d: stepD(f.pts, p => p[key], sx, sy, f.tEnd), fill: 'none', stroke: color, 'stroke-width': 2.6, 'stroke-linejoin': 'round' }));
-  svg.append(hoverLayer(Y0, Y1));
+  svg.append(quarterLines(f, Y0, Y1), hoverLayer(Y0, Y1));
   return svg;
 }
 
@@ -1404,7 +1413,7 @@ function marginChart(f, c, away, home) {
     svgEl('path', { d: line, fill: 'none', class: 'fl-mline', 'stroke-width': 1.6, 'stroke-linejoin': 'round' }),
     svgEl('text', { class: 'fl-axis', x: CX0 + 4, y: Y0 + 12, fill: c.a }, away.abbr + ' ahead'),
     svgEl('text', { class: 'fl-axis', x: CX0 + 4, y: Y1 - 4, fill: c.h }, home.abbr + ' ahead'));
-  svg.append(hoverLayer(Y0, Y1));
+  svg.append(quarterLines(f, Y0, Y1), hoverLayer(Y0, Y1));
   return svg;
 }
 

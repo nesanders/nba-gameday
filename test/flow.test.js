@@ -193,6 +193,34 @@ test('Flow tab on an overtime game: an OT column and axis, and the comeback fact
   assert.match(eoq.textContent, /Q4 tied · OT DEN \+6$/);
 });
 
+test('both charts have a vertical line at every quarter boundary, drawn over the data', async () => {
+  const lines = svg => Array.from(svg.querySelectorAll('line.fl-qline'), l => +l.getAttribute('x1'));
+  const X0 = 34, W = 438, at = frac => Math.round((X0 + W * frac) * 10) / 10;
+  // regulation: the ends of Q1, Q2, Q3 and Q4 (the right edge)
+  const reg = await boot({ hash: '#g=' + REG + '&t=flow', routes: routesFor(REG) });
+  await reg.settle(() => reg.$$('#flow svg.fl-svg').length === 2);
+  for (const svg of reg.$$('#flow svg.fl-svg')) {
+    assert.deepEqual(lines(svg), [at(0.25), at(0.5), at(0.75), at(1)]);
+    for (const l of svg.querySelectorAll('line.fl-qline')) assert.equal(l.getAttribute('x1'), l.getAttribute('x2'), 'vertical');
+    const kids = Array.from(svg.children), firstLine = kids.findIndex(k => k.querySelector?.('line.fl-qline'));
+    const lastData = Math.max(...kids.map((k, i) => (k.tagName === 'path' ? i : -1)));
+    assert.ok(firstLine > lastData, 'drawn after every line and fill');
+  }
+  // the lines span the whole plot area of each chart (the score chart is taller than the margin chart)
+  const [score, margin] = reg.$$('#flow svg.fl-svg');
+  const span = svg => { const l = svg.querySelector('line.fl-qline'); return [+l.getAttribute('y1'), +l.getAttribute('y2')]; };
+  assert.deepEqual(span(score), [10, 166]);
+  assert.deepEqual(span(margin), [8, 108]);
+  // overtime: Q1..Q4 ends, but not the end of the extra period (that is the plot's edge); the axis is 3180 s long
+  const ot = await boot({ hash: '#g=' + OT + '&t=flow', routes: routesFor(OT) });
+  await ot.settle(() => ot.$$('#flow svg.fl-svg').length === 2);
+  for (const svg of ot.$$('#flow svg.fl-svg')) assert.deepEqual(lines(svg), [0.25, 0.5, 0.75, 1].map(f => at(f * 2880 / 3180)));
+  // a game in progress still shows all four quarters
+  const live = await boot({ hash: '#g=401910030&t=flow' });
+  await live.settle(() => live.$$('#flow svg.fl-svg').length === 2);
+  for (const svg of live.$$('#flow svg.fl-svg')) assert.equal(lines(svg).length, 4);
+});
+
 test('hovering or touching a chart shows the score at that moment and a cursor on both charts', async () => {
   const app = await boot({ hash: '#g=' + REG + '&t=flow', routes: routesFor(REG) });
   await app.settle(() => app.$$('#flow svg.fl-svg').length === 2);
