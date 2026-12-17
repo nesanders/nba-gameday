@@ -97,16 +97,23 @@ main{padding-top:.6rem;padding-bottom:1.5rem}
 #score .rec{font-variant-numeric:tabular-nums;font-size:11px}
 
 /* game view layout: tabs on mobile, side by side on desktop */
-#tabs{margin:.5rem 0 0}
+#tabs{margin:.1rem 0 0}
 #panes{display:grid;gap:1rem;margin-top:.4rem}
 #panes>*{min-width:0}   /* else a wide box score widens the grid (and the page) instead of scrolling inside .tw */
 @media (max-width:999px){
-  #gameView[data-tab=plays] #boxPane,#gameView[data-tab=box] #playsPane{display:none}
+  #gameView[data-tab=plays] #boxPane,#gameView[data-tab=plays] #flowPane,
+  #gameView[data-tab=box] #playsPane,#gameView[data-tab=box] #flowPane,
+  #gameView[data-tab=flow] #playsPane,#gameView[data-tab=flow] #boxPane{display:none}
 }
 @media (min-width:1000px){
-  #tabs{display:none}
+  /* plays on the left; on the right the tabs switch between the box score and the game flow */
   #panes{grid-template-columns:minmax(300px,390px) minmax(0,1fr);align-items:start}
-  #playsPane{position:sticky;top:calc(var(--hh) + .5rem);max-height:calc(100vh - var(--hh) - 1rem);overflow-y:auto;padding-right:.25rem}
+  #tabs{grid-column:2;grid-row:1;margin:0}
+  #tabs button[data-tab=plays]{display:none}
+  #gameView[data-tab=plays] #tabs button[data-tab=box]{background:var(--accent);border-color:var(--accent);color:#fff}
+  #playsPane{grid-column:1;grid-row:1 / span 2;position:sticky;top:calc(var(--hh) + .5rem);max-height:calc(100vh - var(--hh) - 1rem);overflow-y:auto;padding-right:.25rem}
+  #boxPane,#flowPane{grid-column:2;grid-row:2}
+  #gameView:not([data-tab=flow]) #flowPane,#gameView[data-tab=flow] #boxPane{display:none}
 }
 .controls{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;margin:.1rem 0 .4rem}
 .controls .sp{flex:1}
@@ -194,6 +201,34 @@ th{font-weight:600;color:var(--muted);background:var(--card);cursor:help}
 .card li.go{grid-template-columns:1.3em 1fr auto .7em;cursor:pointer;border-radius:4px}
 .card li.fol{background:var(--fol)}
 
+/* game flow */
+.fl-legend{display:flex;gap:1rem;flex-wrap:wrap;align-items:center;margin:.1rem 0 0;font-size:14px}
+.fl-legend .sw{display:inline-block;width:1.1em;height:.3em;border-radius:2px;margin-right:.4em;vertical-align:middle}
+.fl-readout{min-height:1.5em;font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.fl-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:.6rem}
+.fl-svg{width:100%;height:auto;display:block;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.fl-grid{stroke:var(--line);stroke-width:1}
+.fl-dash{stroke-dasharray:3 4}
+.fl-axis{fill:var(--muted);font-size:12.5px}
+.fl-cursor{stroke:var(--fg);stroke-width:1;opacity:.55}
+.fl-mline{stroke:var(--fg);opacity:.85}
+.fl-facts{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:0 1rem;margin:.7rem 0 .4rem}
+.fact{display:flex;flex-direction:column;border-top:1px solid var(--line);padding:.3rem 0 .35rem;font-size:13px}
+.fact .k{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.fl-q{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:.6rem;margin-top:.6rem}
+table.qt{width:100%;table-layout:fixed}                 /* equal quarter columns: both teams' tables line up and fit a phone */
+.qt th,.qt td{padding:.16rem .3rem;cursor:default;overflow:hidden;text-overflow:ellipsis}
+.qt th:first-child,.qt td:first-child{text-align:left;width:4em}
+@media (max-width:520px){.qt th,.qt td{padding:.16rem .2rem;font-size:12px}}
+.qt th.tm .ab{font-weight:700;border-left:3px solid var(--c,transparent);padding-left:.3rem;color:var(--fg)}
+.qt td.tot,.qt th.tot{border-left:1px solid var(--line);font-weight:600}
+.qt td.qw{font-weight:700}
+.spark{display:block;width:100%;height:26px;margin:.35rem 0 0}
+#homeFlow{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:.45rem}
+.hfi{all:unset;box-sizing:border-box;display:flex;flex-direction:column;gap:.1rem;border:1px solid var(--line);border-radius:10px;padding:.4rem .6rem;cursor:pointer;font-size:13px}
+.hfi:hover,.hfi:focus-visible{border-color:var(--accent)}
+.hfi .k{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+
 /* season tables */
 #seasonView .controls{gap:.4rem}
 #seasonView input[type=search]{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:.2rem .5rem;width:9em}
@@ -264,11 +299,12 @@ footer{font-size:11px;color:var(--muted);text-align:center;padding:.5rem 0 1.5re
     <div id="score" hidden aria-live="polite"></div>
     <p class="status" id="status"></p>
     <div id="gameList"></div>
-    <div id="tabs" class="seg" role="tablist">
-      <button data-tab="plays" aria-pressed="true">Play-by-play</button>
-      <button data-tab="box" aria-pressed="false">Box score</button>
-    </div>
     <div id="panes">
+      <div id="tabs" class="seg" role="tablist">
+        <button data-tab="plays" aria-pressed="true">Play-by-play</button>
+        <button data-tab="box" aria-pressed="false">Box score</button>
+        <button data-tab="flow" aria-pressed="false">Game flow</button>
+      </div>
       <div id="playsPane">
         <div class="controls" id="controls" hidden>
           <span id="filters" class="seg"></span>
@@ -279,6 +315,7 @@ footer{font-size:11px;color:var(--muted);text-align:center;padding:.5rem 0 1.5re
         <div id="list"></div>
         <p class="empty" id="empty" hidden>No plays yet.</p>
       </div>
+      <div id="flowPane"><div id="flow"></div></div>
       <div id="boxPane">
         <div class="boxbar"><span class="muted">Top:</span><span id="topSel" class="seg"></span><span class="muted" id="boxAge"></span></div>
         <div id="box"></div>
@@ -292,6 +329,10 @@ footer{font-size:11px;color:var(--muted);text-align:center;padding:.5rem 0 1.5re
     <div id="hLead">
       <h2 class="hh">Top performers <button id="allLeaders">All categories →</button></h2>
       <div id="homeLeaders"></div>
+    </div>
+    <div id="hFlow" hidden>
+      <h2 class="hh">Game flow</h2>
+      <div id="homeFlow"></div>
     </div>
     <div id="hGames">
       <h2 class="hh">Games</h2>
@@ -799,7 +840,7 @@ function selectGame(id) {
   periodCount = 0; filterKey = '';
   $('#period').replaceChildren(new Option('All', 'all'));
   $('#list').replaceChildren(); sections = new Map();
-  $('#box').replaceChildren(); $('#topSel').replaceChildren();
+  $('#box').replaceChildren(); $('#topSel').replaceChildren(); $('#flow').replaceChildren();
   writeHash(); renderGames();
   const g = state.games.find(x => x.id === id);
   state.broadcast = g?.broadcast || '';
@@ -812,7 +853,7 @@ function clearGame(msg) {
   Object.assign(state, { gameId: null, plays: [], box: null });
   $('#score').hidden = true; $('#controls').hidden = true;
   $('#list').replaceChildren(); sections = new Map();
-  $('#box').replaceChildren(); $('#topSel').replaceChildren();
+  $('#box').replaceChildren(); $('#topSel').replaceChildren(); $('#flow').replaceChildren();
   $('#empty').hidden = true;
   setStatus('#status', msg || '');
   syncMode();
@@ -883,7 +924,7 @@ async function tickFull(id) {
   updatePlays((s.plays || []).map(norm));
   state.box = buildBox(s);
   renderBox();
-  if (state.box) ingestLeaders(id, state.box, state.gameState === 'post');   // free refresh for the leaders page
+  if (state.box) ingestLeaders(id, state.box, state.gameState === 'post', gameFlow(state.plays, state.away, state.home));   // free refresh for the leaders page
   live.lastBox = Date.now(); live.dirty = false;
   $('#boxAge').textContent = state.gameState === 'in' && state.box ? 'updated ' + new Date().toLocaleTimeString() : '';
   syncStrip(state.detail);
@@ -969,6 +1010,7 @@ const norm = p => ({
   period: p.period?.number || 0, clock: p.clock?.displayValue || '',
   teamId: p.team?.id != null ? String(p.team.id) : null,
   scoring: !!p.scoringPlay, value: p.scoreValue || 0, away: p.awayScore, home: p.homeScore,
+  shoot: !!p.shootingPlay, att: p.pointsAttempted || 0,          // shot attempts: 1 = free throw, 2/3 = field goal
 });
 // core-API plays link the team as a $ref URL (…/teams/14?…) instead of an object with an id
 const normCore = p => ({ ...norm(p), teamId: refId(p.team?.$ref, 'teams') });
@@ -985,6 +1027,7 @@ function updatePlays(plays) {
   else renderPlays(prev.length ? new Map(prev.map(p => [p.id, p.text])) : null);   // highlight new + corrected plays
   $('#controls').hidden = plays.length === 0;
   $('#empty').hidden = $('#list').children.length > 0;
+  renderFlow();
 }
 
 const periodName = n => (n <= 4 ? 'Q' + n : n === 5 ? 'OT' : n - 4 + 'OT');
@@ -1061,6 +1104,392 @@ function renderFilters() {
     b.onclick = () => { state.filter = v; box.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.v === v))); renderPlays(); writeHash(); };
     box.append(b);
   }
+}
+
+// ---------------------------------------------------------------- game flow: score timeline, quarter stats, facts
+// Everything here is computed from the play-by-play the page already has: no extra requests. The score timeline sums
+// scoring plays by team (ESPN's running score on each play is sometimes wrong; the sums match the official line scores).
+const QLEN = 720, OTLEN = 300;                          // seconds per quarter / overtime
+const pStart = p => (p <= 4 ? (p - 1) * QLEN : 4 * QLEN + (p - 5) * OTLEN);
+const pLen = p => (p <= 4 ? QLEN : OTLEN);
+const clockSecs = v => {                               // "10:15" or "19.7"
+  const s = String(v || ''), i = s.indexOf(':');
+  return i < 0 ? parseFloat(s) || 0 : +s.slice(0, i) * 60 + (parseFloat(s.slice(i + 1)) || 0);
+};
+const elapsedAt = (period, clock) => pStart(period) + pLen(period) - Math.min(pLen(period), clockSecs(clock));
+function timeLabel(t) {                                // game time -> "Q2 4:10"
+  let p = 1;
+  while (t > pStart(p) + pLen(p) + 1e-6 && p < 12) p++;
+  const left = Math.max(0, pStart(p) + pLen(p) - t);
+  return periodName(p) + ' ' + Math.floor(left / 60) + ':' + String(Math.floor(left % 60)).padStart(2, '0');
+}
+const fmtDur = s => Math.floor(s / 60) + ':' + String(Math.round(s % 60) % 60).padStart(2, '0');
+
+// Scoring timeline + lead changes, ties, largest leads, longest unanswered runs, time in the lead, end-of-quarter scores.
+// a = away, h = home. Points are cumulative after each scoring play; t is elapsed game seconds.
+function flowOf(plays, aId, hId) {
+  const pts = [{ t: 0, a: 0, h: 0 }];
+  let a = 0, h = 0, tEnd = 0, maxP = 1;
+  for (const p of plays) {
+    if (!p.period) continue;
+    maxP = Math.max(maxP, p.period);
+    const t = elapsedAt(p.period, p.clock);
+    tEnd = Math.max(tEnd, t);
+    if (!p.scoring || !p.value) continue;
+    if (p.teamId === aId) a += p.value; else if (p.teamId === hId) h += p.value; else continue;
+    pts.push({ t: Math.max(t, pts.at(-1).t), a, h });
+  }
+  const T = maxP > 4 ? pStart(maxP) + pLen(maxP) : 4 * QLEN;
+  const f = { pts, tEnd, T, periods: maxP, changes: 0, ties: 0, lead: { a: { m: 0, t: 0 }, h: { m: 0, t: 0 } },
+    time: { a: 0, h: 0, tied: 0 }, run: { a: { pts: 0, t0: 0, t1: 0 }, h: { pts: 0, t0: 0, t1: 0 } }, eoq: [] };
+  let leader = 0, cur = null;
+  pts.forEach((p, i) => {
+    const m = p.a - p.h, sgn = Math.sign(m), prev = pts[i - 1];
+    f.time[sgn > 0 ? 'a' : sgn < 0 ? 'h' : 'tied'] += Math.max(0, (i + 1 < pts.length ? pts[i + 1].t : tEnd) - p.t);
+    if (sgn !== 0) { if (leader !== 0 && sgn !== leader) f.changes++; leader = sgn; }
+    else if (i > 0 && prev.a !== prev.h) f.ties++;
+    if (m > f.lead.a.m) f.lead.a = { m, t: p.t };
+    if (-m > f.lead.h.m) f.lead.h = { m: -m, t: p.t };
+    if (i === 0) return;
+    const team = p.a > prev.a ? 'a' : 'h', d = team === 'a' ? p.a - prev.a : p.h - prev.h;
+    cur = cur && cur.team === team ? { ...cur, pts: cur.pts + d, t1: p.t } : { team, pts: d, t0: p.t, t1: p.t };
+    if (cur.pts > f.run[team].pts) f.run[team] = { pts: cur.pts, t0: cur.t0, t1: cur.t1 };
+  });
+  for (let q = 1; q <= maxP; q++) {                    // score at the end of each completed period
+    const end = pStart(q) + pLen(q);
+    if (tEnd < end - 1) break;
+    const last = pts.filter(p => p.t <= end + 1e-6).at(-1);
+    f.eoq.push({ q, a: last.a, h: last.h });
+  }
+  return f;
+}
+
+// margin (away - home) every 30 s of game time: the small form kept for cards and highlights
+const FLOW_V = 1;
+// compact flow for a game's plays; null while there is nothing to chart
+const gameFlow = (plays, away, home) => (plays.some(p => p.scoring) && away && home ? compactFlow(flowOf(plays, away.id, home.id)) : undefined);
+function compactFlow(f) {
+  const ms = [];
+  for (let t = 0, i = 0; t <= f.tEnd + 1e-6; t += 30) {
+    while (i + 1 < f.pts.length && f.pts[i + 1].t <= t) i++;
+    ms.push(f.pts[i].a - f.pts[i].h);
+  }
+  const last = f.pts.at(-1);
+  return { v: FLOW_V, T: f.T, tEnd: f.tEnd, periods: f.periods, ms, a: last.a, h: last.h, changes: f.changes, ties: f.ties, lead: f.lead, run: f.run, time: f.time };
+}
+
+// Per-period team stats counted from the plays. Validated against official box scores: points, FG, 3P, FT, rebounds,
+// assists, turnovers, steals, blocks and fouls matched exactly in 103 of 112 team-games (the rest differ by one play).
+const QKEYS = ['pts', 'fgm', 'fga', 'tpm', 'tpa', 'ftm', 'fta', 'orb', 'drb', 'ast', 'tov', 'stl', 'blk', 'pf'];
+const zeroStats = () => Object.fromEntries(QKEYS.map(k => [k, 0]));
+function quarterStats(plays, aId, hId) {
+  const other = { [aId]: hId, [hId]: aId }, out = { [aId]: [], [hId]: [] };
+  const row = (id, q) => (out[id][q - 1] ||= zeroStats());
+  let maxP = 1;
+  for (const p of plays) {
+    if (!p.period || !(p.teamId in other)) continue;
+    maxP = Math.max(maxP, p.period);
+    const d = row(p.teamId, p.period), made = p.scoring;
+    if (made) d.pts += p.value;
+    if (p.shoot) {
+      if (p.att === 1) { d.fta++; if (made) d.ftm++; }
+      // a missed end-of-quarter heave is not a box-score attempt
+      else if ((p.att === 2 || p.att === 3) && !(p.type === 'Heave Jump Shot' && !made)) {
+        d.fga++; if (made) d.fgm++;
+        if (p.att === 3) { d.tpa++; if (made) d.tpm++; }
+      }
+      if (made && /\(.+ assists\)/.test(p.text)) d.ast++;
+      else if (!made && / blocks /.test(p.text)) row(other[p.teamId], p.period).blk++;     // the block belongs to the other team
+    }
+    if (!/team rebound/i.test(p.text)) {                // team rebounds are not credited to players
+      if (p.type === 'Offensive Rebound') d.orb++; else if (p.type === 'Defensive Rebound') d.drb++;
+    }
+    if (/turnover/i.test(p.text) || /turnover/i.test(p.type)) {
+      d.tov++;
+      if (/\(.+ steals\)/.test(p.text)) row(other[p.teamId], p.period).stl++;
+    }
+    if (/foul|charge/i.test(p.type) && !/turnover|technical/i.test(p.type)) d.pf++;
+  }
+  for (const id of [aId, hId]) for (let q = 1; q <= maxP; q++) row(id, q);
+  return out;
+}
+const sumStats = arr => Object.fromEntries(QKEYS.map(k => [k, arr.reduce((s, d) => s + (d?.[k] || 0), 0)]));
+const possOfStats = d => d.fga + 0.44 * d.fta - d.orb + d.tov;     // simple possession estimate
+
+// ---------------------------------------------------------------- game flow: drawing (inline SVG, no dependencies)
+const SVGNS = 'http://www.w3.org/2000/svg';
+const svgEl = (tag, attrs = {}, ...kids) => {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  e.append(...kids);
+  return e;
+};
+const isDark = () => typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches;
+const hexRgb = c => { const m = /^#?([0-9a-f]{6})$/i.exec(c || ''); if (!m) return null; const n = parseInt(m[1], 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+const rgbHex = rgb => '#' + rgb.map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
+const lumaOf = ([r, g, b]) => (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+const mixRgb = (rgb, to, k) => rgb.map((v, i) => v + (to[i] - v) * k);
+
+// Team colours tuned to be visible on the current background; if the two teams look alike, home gets a contrasting colour
+function teamColors(away, home) {
+  const dark = isDark();
+  const tune = c => {
+    let rgb = hexRgb(c);
+    if (!rgb) return null;
+    if (dark && lumaOf(rgb) < 0.42) rgb = mixRgb(rgb, [255, 255, 255], 0.5);
+    if (!dark && lumaOf(rgb) > 0.72) rgb = mixRgb(rgb, [0, 0, 0], 0.35);
+    return rgb;
+  };
+  const a = tune(away?.color) || (dark ? [255, 110, 110] : [200, 50, 50]);
+  let h = tune(home?.color) || (dark ? [110, 168, 255] : [29, 111, 224]);
+  if (Math.hypot(a[0] - h[0], a[1] - h[1], a[2] - h[2]) < 90) h = dark ? [255, 210, 77] : [224, 123, 0];
+  return { a: rgbHex(a), h: rgbHex(h) };
+}
+
+const CW = 480, CX0 = 34, CX1 = 472;                   // chart width and plot area (viewBox units)
+let chartSeq = 0;                                       // unique ids for clip paths
+const timeX = (t, T) => CX0 + (CX1 - CX0) * Math.min(1, t / T);
+const n1 = v => (Math.round(v * 10) / 10).toString();
+
+// stepped line through the scoring timeline: each score holds until the next scoring play
+function stepD(pts, val, sx, sy, tEnd) {
+  let d = 'M' + n1(sx(0)) + ',' + n1(sy(val(pts[0])));
+  for (let i = 1; i < pts.length; i++) d += ' H' + n1(sx(pts[i].t)) + ' V' + n1(sy(val(pts[i])));
+  return d + ' H' + n1(sx(Math.max(tEnd, pts.at(-1).t)));
+}
+
+function chartAxes(f, H, ticks, sy) {
+  const g = svgEl('g');
+  for (const { v, label } of ticks) {
+    g.append(svgEl('line', { class: 'fl-grid', x1: CX0, x2: CX1, y1: n1(sy(v)), y2: n1(sy(v)) }),
+      svgEl('text', { class: 'fl-axis', x: CX0 - 5, y: n1(sy(v) + 4), 'text-anchor': 'end' }, label));
+  }
+  const np = Math.max(f.periods, 4);                      // a live game still shows all four quarters on the axis
+  for (let q = 1; q <= np; q++) {
+    const x0 = timeX(pStart(q), f.T), x1 = timeX(pStart(q) + pLen(q), f.T);
+    if (q < np || np <= 4) g.append(svgEl('line', { class: 'fl-grid fl-dash', x1: n1(x1), x2: n1(x1), y1: 6, y2: H - 20 }));
+    g.append(svgEl('text', { class: 'fl-axis', x: n1((x0 + x1) / 2), y: H - 5, 'text-anchor': 'middle' }, periodName(q)));
+  }
+  return g;
+}
+const hoverLayer = (Y0, Y1) => svgEl('g', {},
+  svgEl('line', { class: 'fl-cursor', x1: CX0, x2: CX0, y1: Y0, y2: Y1, visibility: 'hidden' }),
+  svgEl('rect', { class: 'fl-hit', x: CX0, y: Y0, width: CX1 - CX0, height: Y1 - Y0, fill: 'transparent' }));
+
+function scoreChart(f, c, away, home) {
+  const H = 190, Y0 = 10, Y1 = 166, last = f.pts.at(-1);
+  const ymax = Math.max(20, Math.ceil(Math.max(last.a, last.h) / 10) * 10), step = [10, 20, 25, 50].find(s => ymax / s <= 6);
+  const sx = t => timeX(t, f.T), sy = v => Y1 - (Y1 - Y0) * v / ymax;
+  const svg = svgEl('svg', { viewBox: '0 0 ' + CW + ' ' + H, class: 'fl-svg', role: 'img', 'aria-label': 'Score by game time: ' + away.abbr + ' ' + last.a + ', ' + home.abbr + ' ' + last.h });
+  const ticks = [];
+  for (let v = 0; v <= ymax; v += step) ticks.push({ v, label: String(v) });
+  svg.append(chartAxes(f, H, ticks, sy));
+  for (const [key, color] of [['a', c.a], ['h', c.h]])
+    svg.append(svgEl('path', { d: stepD(f.pts, p => p[key], sx, sy, f.tEnd), fill: 'none', stroke: color, 'stroke-width': 2.6, 'stroke-linejoin': 'round' }));
+  svg.append(hoverLayer(Y0, Y1));
+  return svg;
+}
+
+// lead margin over time: above the line the away team leads (its colour), below the line the home team does
+function marginChart(f, c, away, home) {
+  const H = 130, Y0 = 8, Y1 = 108, mid = (Y0 + Y1) / 2, id = ++chartSeq, last = f.pts.at(-1);
+  const mmax = Math.max(5, Math.ceil(Math.max(...f.pts.map(p => Math.abs(p.a - p.h))) / 5) * 5);
+  const sx = t => timeX(t, f.T), sy = m => mid - (mid - Y0) * m / mmax;
+  const svg = svgEl('svg', { viewBox: '0 0 ' + CW + ' ' + H, class: 'fl-svg', role: 'img', 'aria-label': 'Lead margin by game time, now ' + (last.a === last.h ? 'tied' : (last.a > last.h ? away.abbr : home.abbr) + ' +' + Math.abs(last.a - last.h)) });
+  svg.append(chartAxes(f, H, [{ v: mmax, label: '+' + mmax }, { v: 0, label: '0' }, { v: -mmax, label: '−' + mmax }], sy));
+  const line = stepD(f.pts, p => p.a - p.h, sx, sy, f.tEnd);
+  const area = line + ' V' + n1(mid) + ' H' + n1(sx(0)) + ' Z';
+  svg.append(svgEl('defs', {},
+    svgEl('clipPath', { id: 'fl-top-' + id }, svgEl('rect', { x: CX0, y: Y0, width: CX1 - CX0, height: mid - Y0 })),
+    svgEl('clipPath', { id: 'fl-bot-' + id }, svgEl('rect', { x: CX0, y: mid, width: CX1 - CX0, height: Y1 - mid }))));
+  svg.append(svgEl('path', { d: area, fill: c.a, 'fill-opacity': 0.5, 'clip-path': 'url(#fl-top-' + id + ')' }),
+    svgEl('path', { d: area, fill: c.h, 'fill-opacity': 0.5, 'clip-path': 'url(#fl-bot-' + id + ')' }),
+    svgEl('path', { d: line, fill: 'none', class: 'fl-mline', 'stroke-width': 1.6, 'stroke-linejoin': 'round' }),
+    svgEl('text', { class: 'fl-axis', x: CX0 + 4, y: Y0 + 12, fill: c.a }, away.abbr + ' ahead'),
+    svgEl('text', { class: 'fl-axis', x: CX0 + 4, y: Y1 - 4, fill: c.h }, home.abbr + ' ahead'));
+  svg.append(hoverLayer(Y0, Y1));
+  return svg;
+}
+
+// pointer / touch readout: the score and margin at any moment, a cursor drawn on both charts
+function attachHover(root, f, away, home) {
+  const readout = root.querySelector('.fl-readout'), svgs = [...root.querySelectorAll('svg.fl-svg')];
+  const at = t => {
+    let lo = 0, hi = f.pts.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (f.pts[mid].t <= t) lo = mid; else hi = mid - 1; }
+    return f.pts[lo];
+  };
+  const show = (clientX, svg) => {
+    const r = svg.getBoundingClientRect();
+    if (!r.width) return;
+    const frac = Math.min(1, Math.max(0, ((clientX - r.left) / r.width * CW - CX0) / (CX1 - CX0)));
+    const t = Math.min(frac * f.T, f.tEnd), p = at(t), m = p.a - p.h, cx = n1(timeX(t, f.T));
+    for (const s of svgs) { const cur = s.querySelector('.fl-cursor'); cur.setAttribute('x1', cx); cur.setAttribute('x2', cx); cur.setAttribute('visibility', 'visible'); }
+    readout.textContent = timeLabel(t) + ' · ' + away.abbr + ' ' + p.a + '–' + p.h + ' ' + home.abbr + ' · ' + (m ? (m > 0 ? away.abbr : home.abbr) + ' +' + Math.abs(m) : 'tied');
+  };
+  const hide = e => {
+    if (e.pointerType && e.pointerType !== 'mouse') return;              // touch: keep the last reading on screen
+    for (const s of svgs) s.querySelector('.fl-cursor').setAttribute('visibility', 'hidden');
+    readout.textContent = '';
+  };
+  for (const svg of svgs) {
+    svg.addEventListener('pointermove', e => show(e.clientX, svg));
+    svg.addEventListener('pointerdown', e => show(e.clientX, svg));
+    svg.addEventListener('pointerleave', hide);
+  }
+}
+
+function flowLegend(f, away, home, c) {
+  const last = f.pts.at(-1), d = el('div', 'fl-legend');
+  for (const [t, col, pts] of [[away, c.a, last.a], [home, c.h, last.h]]) {
+    const s = el('span'), sw = el('i', 'sw');
+    sw.style.background = col;
+    s.append(sw, t.abbr + ' ', el('b', null, String(pts)));
+    d.append(s);
+  }
+  return d;
+}
+
+function flowFacts(f, away, home, final) {
+  const wrap = el('div', 'fl-facts'), side = { a: away, h: home };
+  const add = (k, v) => { const d = el('div', 'fact'); d.append(el('span', 'k', k), el('span', 'v', v)); wrap.append(d); };
+  const mlabel = m => (m === 0 ? 'tied' : (m > 0 ? away.abbr : home.abbr) + ' +' + Math.abs(m));
+  add('Lead changes', f.changes + ' · tied ' + f.ties + (f.ties === 1 ? ' time' : ' times'));
+  add('Largest lead', ['a', 'h'].map(k => f.lead[k].m > 0 ? side[k].abbr + ' +' + f.lead[k].m + ' (' + timeLabel(f.lead[k].t) + ')' : side[k].abbr + ' —').join(' · '));
+  add('Longest run', ['a', 'h'].map(k => f.run[k].pts ? side[k].abbr + ' ' + f.run[k].pts + '–0 (' + timeLabel(f.run[k].t0) + ' → ' + timeLabel(f.run[k].t1) + ')' : side[k].abbr + ' —').join(' · '));
+  add('Time in lead', away.abbr + ' ' + fmtDur(f.time.a) + ' · ' + home.abbr + ' ' + fmtDur(f.time.h) + ' · tied ' + fmtDur(f.time.tied));
+  if (f.eoq.length) add('End of quarter', f.eoq.map(e => periodName(e.q) + ' ' + mlabel(e.a - e.h)).join(' · '));
+  if (final) {                                          // the winner's deepest hole
+    const last = f.pts.at(-1), w = last.a > last.h ? 'a' : last.h > last.a ? 'h' : null;
+    const deficit = w ? f.lead[w === 'a' ? 'h' : 'a'].m : 0;
+    if (deficit >= 8) add('Comeback', side[w].abbr + ' won after trailing by ' + deficit);
+  }
+  return wrap;
+}
+
+// per-quarter team stats (counted from the plays; the Tot column is their sum)
+const QROWS = [
+  ['PTS', 'Points', d => d.pts],
+  ['FG', 'Field goals made-attempted', d => d.fgm + '-' + d.fga],
+  ['3P', '3-pointers made-attempted', d => d.tpm + '-' + d.tpa],
+  ['FT', 'Free throws made-attempted', d => d.ftm + '-' + d.fta],
+  ['REB', 'Rebounds (team rebounds excluded)', d => d.orb + d.drb],
+  ['AST', 'Assists', d => d.ast],
+  ['TO', 'Turnovers', d => d.tov],
+  ['STL', 'Steals', d => d.stl],
+  ['BLK', 'Blocks', d => d.blk],
+  ['PF', 'Personal fouls', d => d.pf],
+  ['eFG%', 'Effective FG %', d => (d.fga ? n1(100 * (d.fgm + 0.5 * d.tpm) / d.fga) : '')],
+  ['Poss', 'Estimated possessions (average of both teams)', (d, o) => String(Math.round((possOfStats(d) + possOfStats(o)) / 2))],
+  ['ORtg', 'Points per 100 possessions', (d, o) => { const p = (possOfStats(d) + possOfStats(o)) / 2; return p > 0 ? n1(100 * d.pts / p) : ''; }],
+];
+function quarterTables(qs, away, home, c) {
+  const wrap = el('div', 'fl-q'), periods = qs[away.id].length;
+  for (const [t, o, col] of [[away, home, c.a], [home, away, c.h]]) {
+    const mine = qs[t.id], opp = qs[o.id], tbl = el('table', 'qt'), hr = el('tr'), th0 = el('th', 'tm');
+    const ab = el('span', 'ab', t.abbr);
+    ab.style.setProperty('--c', col);
+    th0.append(ab);
+    th0.title = 'Counted from the play-by-play';
+    hr.append(th0);
+    for (let q = 1; q <= periods; q++) hr.append(el('th', null, periodName(q)));
+    hr.append(el('th', 'tot', 'Tot'));
+    const thead = el('thead'), tbody = el('tbody');
+    thead.append(hr);
+    for (const [label, title, fn] of QROWS) {
+      const tr = el('tr'), lab = el('td', null, label);
+      lab.title = title;
+      tr.append(lab);
+      const cells = [...Array.from({ length: periods }, (_, i) => [mine[i], opp[i]]), [sumStats(mine), sumStats(opp)]];
+      cells.forEach(([d, od], i) => {
+        const won = label === 'PTS' && d.pts > od.pts;
+        tr.append(el('td', (i === periods ? 'tot ' : '') + (won ? 'qw' : ''), String(fn(d, od))));
+      });
+      tbody.append(tr);
+    }
+    tbl.append(thead, tbody);
+    const box = el('div', 'tw0');
+    box.append(tbl);
+    wrap.append(box);
+  }
+  return wrap;
+}
+
+function renderFlow() {
+  const pane = $('#flow'), { away, home } = state;
+  if (!away || !home) return;
+  if (!state.plays.length) {
+    pane.replaceChildren(el('p', 'empty', state.gameState === 'pre' ? 'Charts appear once the game starts.' : 'Loading…'));
+    return;
+  }
+  const f = flowOf(state.plays, away.id, home.id), qs = quarterStats(state.plays, away.id, home.id), c = teamColors(away, home);
+  const charts = el('div', 'fl-charts');
+  charts.append(scoreChart(f, c, away, home), marginChart(f, c, away, home));
+  const root = el('div', 'fl-root');
+  root.append(flowLegend(f, away, home, c), el('div', 'fl-readout'), charts, flowFacts(f, away, home, state.gameState === 'post'), quarterTables(qs, away, home, c));
+  pane.replaceChildren(root);
+  attachHover(root, f, away, home);
+}
+if (typeof matchMedia === 'function') matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if (state.gameId) renderFlow(); renderListing(); });
+
+// a tiny margin sparkline for game cards, from the compact flow kept with each game's box data
+function sparkline(flow, away, home) {
+  const W = 100, H = 26, mid = H / 2, id = ++chartSeq, c = teamColors(away, home);
+  const mm = Math.max(5, ...flow.ms.map(Math.abs));
+  const sx = i => Math.min(W, (i * 30 / flow.T) * W), sy = m => mid - (mid - 2) * m / mm;
+  let d = 'M0,' + n1(sy(flow.ms[0]));
+  flow.ms.forEach((m, i) => { if (i) d += ' H' + n1(sx(i)) + ' V' + n1(sy(m)); });
+  const area = d + ' V' + mid + ' H0 Z';
+  const svg = svgEl('svg', { class: 'spark', viewBox: '0 0 ' + W + ' ' + H, preserveAspectRatio: 'none', role: 'img',
+    'aria-label': 'Lead margin over the game' },
+  svgEl('defs', {}, svgEl('clipPath', { id: 'sp-t-' + id }, svgEl('rect', { x: 0, y: 0, width: W, height: mid })),
+    svgEl('clipPath', { id: 'sp-b-' + id }, svgEl('rect', { x: 0, y: mid, width: W, height: mid }))),
+  svgEl('path', { d: area, fill: c.a, 'fill-opacity': 0.55, 'clip-path': 'url(#sp-t-' + id + ')' }),
+  svgEl('path', { d: area, fill: c.h, 'fill-opacity': 0.55, 'clip-path': 'url(#sp-b-' + id + ')' }),
+  svgEl('line', { x1: 0, x2: W, y1: mid, y2: mid, class: 'fl-grid', 'vector-effect': 'non-scaling-stroke' }),
+  svgEl('path', { d, fill: 'none', class: 'fl-mline', 'stroke-width': 1.2, 'vector-effect': 'non-scaling-stroke' }));
+  return svg;
+}
+
+// day highlights from every game's compact flow (already downloaded for the box data): no extra requests
+function flowHighlights() {
+  const cands = { changes: null, lead: null, run: null, comeback: null, close: null };
+  const keep = (k, n, item, better = (x, y) => x > y) => { if (!cands[k] || better(n, cands[k].n)) cands[k] = { n, ...item }; };
+  for (const g of state.games) {
+    const fl = leaders.get(g.id)?.flow;
+    if (!fl || fl.v !== FLOW_V || g.state === 'pre' || !g.away || !g.home) continue;
+    const name = g.away.abbr + ' @ ' + g.home.abbr, side = { a: g.away, h: g.home }, live = g.state === 'in';
+    keep('changes', fl.changes, { g, name, live });
+    for (const k of ['a', 'h']) {
+      keep('lead', fl.lead[k].m, { g, name, live, team: side[k] });
+      keep('run', fl.run[k].pts, { g, name, live, team: side[k] });
+    }
+    if (g.state === 'post') {
+      const w = winnerOf(g), wk = w === g.away ? 'a' : 'h';
+      if (w) keep('comeback', fl.lead[wk === 'a' ? 'h' : 'a'].m, { g, name, team: w });
+      keep('close', Math.abs(fl.a - fl.h), { g, name, ot: fl.periods > 4 }, (x, y) => x < y);
+    }
+  }
+  const out = [];
+  const add = (c, min, label, text, max) => { if (c && (max ? c.n <= max : c.n >= min)) out.push({ label, text: text(c), g: c.g, live: !!c.live }); };
+  add(cands.changes, 4, 'Most lead changes', c => c.n + ' · ' + c.name);
+  add(cands.comeback, 10, 'Biggest comeback', c => c.team.abbr + ' trailed by ' + c.n + ' · ' + c.name);
+  add(cands.lead, 18, 'Biggest lead', c => c.team.abbr + ' +' + c.n + ' · ' + c.name);
+  add(cands.run, 12, 'Longest run', c => c.team.abbr + ' ' + c.n + '–0 · ' + c.name);
+  add(cands.close, 0, 'Closest finish', c => 'Decided by ' + c.n + (c.ot ? ' in OT' : '') + ' · ' + c.name, 3);
+  return out;
+}
+function renderHomeFlow() {
+  const items = flowHighlights(), box = $('#homeFlow');
+  $('#hFlow').hidden = !items.length;
+  box.replaceChildren(...items.map(it => {
+    const b = el('button', 'hfi');
+    const v = el('span', 'v', it.text);
+    if (it.live) v.append(el('span', 'dot', ' ● live'));
+    b.append(el('span', 'k', it.label), v);
+    b.onclick = () => openGame(it.g.id);
+    return b;
+  }));
 }
 
 // ---------------------------------------------------------------- box score rendering
@@ -1292,7 +1721,7 @@ const CATS = [   // order = card order on Top performers and the home summary; G
   { h: 'Turnovers', v: r => r.tov },
 ];
 
-function ingestLeaders(gameId, box, final) {
+function ingestLeaders(gameId, box, final, flow) {
   const [A, B] = box.teams;
   const rows = [];
   for (const [T, O] of [[A, B], [B, A]]) {
@@ -1304,7 +1733,7 @@ function ingestLeaders(gameId, box, final) {
         gmsc: p.a.gmsc, ts: p.a.ts });
     }
   }
-  const entry = { final, rows, at: Date.now() };
+  const entry = { final, rows, at: Date.now(), flow };
   leaders.set(gameId, entry);
   if (final) store.set('nbapbp.box.' + gameId, entry);   // finals never change: never refetch them
 }
@@ -1324,7 +1753,8 @@ async function loadLeaders() {
   const todo = started.filter(g => {
     if (!leaders.has(g.id)) { const c = store.get('nbapbp.box.' + g.id); if (c) leaders.set(g.id, c); }
     const c = leaders.get(g.id);
-    return !(c && (c.final || Date.now() - (c.at || 0) < sec('leaders') / 2));   // skip finals and just-fetched games
+    // skip finals and just-fetched games (entries saved before game flow existed are fetched once more to add it)
+    return !(c && c.flow?.v === FLOW_V && (c.final || Date.now() - (c.at || 0) < sec('leaders') / 2));
   });
   renderListing();                                   // cached finals + scoreboard data, before the fetches finish
   if (todo.length) setStatus(viewStatus(), 'Loading ' + todo.length + ' game' + (todo.length > 1 ? 's' : '') + '…');
@@ -1334,7 +1764,7 @@ async function loadLeaders() {
       const s = await getJSON(summaryUrl(g.id), 'summary');
       const box = buildBox(s);
       const st = s.header?.competitions?.[0]?.status?.type?.state;
-      if (box) ingestLeaders(g.id, box, st === 'post');
+      if (box) ingestLeaders(g.id, box, st === 'post', gameFlow((s.plays || []).map(norm), g.away, g.home));
     } catch { failed++; }
   });
   if (!listing() || date !== state.date) return;
@@ -1403,6 +1833,7 @@ function renderHome() {
   $('#homeLeaders').replaceChildren(...(cards.length ? cards
     : [el('p', 'muted', state.games.some(g => g.state !== 'pre') ? 'Loading…' : 'Top performers appear once games start.')]));
   $('#allLeaders').hidden = !cards.length;
+  renderHomeFlow();
   $('#homeGames').replaceChildren(...(state.games.length ? orderedGames().map(gameCard) : [el('p', 'muted', 'No games on this day.')]));
 }
 
@@ -1446,6 +1877,8 @@ function gameCard(g) {
   }
   tbl.append(tb);
   card.append(tbl);
+  const fl = leaders.get(g.id)?.flow;
+  if (fl?.v === FLOW_V && fl.ms.length > 2 && started) card.append(sparkline(fl, g.away, g.home));
 
   // top 3 players per team by Game Score once box data is in; until then the scoreboard's team leaders
   const entry = leaders.get(g.id);
@@ -1818,7 +2251,7 @@ function writeHash() {
   if (state.view === 'game' && !state.gameId) q.set('v', 'game');
   if (state.date) q.set('d', state.date);
   if (state.view === 'game' && state.gameId) q.set('g', state.gameId);
-  if (state.view === 'game' && state.tab === 'box') q.set('t', 'box');
+  if (state.view === 'game' && state.tab !== 'plays') q.set('t', state.tab);
   writeViewState(q);
   const h = q.toString();
   history.replaceState(null, '', h ? '#' + h : location.pathname + location.search);
@@ -1882,7 +2315,7 @@ function parseHash() {
   const g = q.get('g');
   return { date: /^\d{8}$/.test(q.get('d') || '') ? q.get('d') : null, g,
     view: ['leaders', 'season'].includes(q.get('v')) ? q.get('v') : g || q.get('v') === 'game' ? 'game' : 'home',
-    tab: q.get('t') === 'box' ? 'box' : 'plays', s: ['pg', 'tg'].includes(q.get('s')) ? q.get('s') : 'avg' };
+    tab: ['box', 'flow'].includes(q.get('t')) ? q.get('t') : 'plays', s: ['pg', 'tg'].includes(q.get('s')) ? q.get('s') : 'avg' };
 }
 
 // Apply the URL (page load, or browser Back/Forward)

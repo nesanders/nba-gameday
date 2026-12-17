@@ -4,6 +4,7 @@ A free, ad-free, low-data NBA live dashboard: **[nsanders.me/nba-gameday](https:
 
 - **Home**: every game of the day with its quarter-by-quarter line score and top three players per team, plus the day's leaders in points, rebounds, assists and Game Score. The 🏀 logo always returns here.
 - **Games**: live play-by-play (filter by scoring plays, team or quarter) next to a full box score.
+- **Game flow**: for every game, the score line plot and lead margin over game time (hover or touch to read any moment), lead changes, biggest leads and runs, time in the lead, and a quarter-by-quarter stats table for each team (points, shooting, rebounds, assists, turnovers, efficiency). Game cards show a small margin sparkline and the home page lists the day's biggest comebacks, runs and closest finishes. All of it comes from data the page has already downloaded.
 - **Box score**: sortable by any column (starters first, then Game Score, by default); counting stats plus advanced stats computed in the browser (TS%, eFG%, USG%, AST%, TOV%, rebound/steal/block rates, Game Score), team pace, possessions, offensive/defensive rating and the four factors. Pick which team is listed first.
 - **Top performers**: leaders across every game on a given day in 12 categories.
 - **Season**: per-game averages for every player, and the season's best individual and team games, all sortable and filterable by team or player.
@@ -29,7 +30,7 @@ downloads about 25 KB; filtering best games by team or player loads every game o
 
 ## Links
 
-URLs are shareable and the browser Back button works: (no hash) home, `#d=20261122` (date), `#g=<gameId>` (game), `#t=box` (box score tab on mobile), `#v=leaders` (top performers), `#v=season` (season; `&s=pg` or `&s=tg` for best player or team games).
+URLs are shareable and the browser Back button works: (no hash) home, `#d=20261122` (date), `#g=<gameId>` (game), `#t=box` / `#t=flow` (box score or game flow tab), `#v=leaders` (top performers), `#v=season` (season; `&s=pg` or `&s=tg` for best player or team games).
 
 Sorts and filters are part of the URL too, so a link opens exactly the view you see: on a game, `pf=scoring` or `pf=MIA` (play filter), `pq=2` (quarter), `po=old` (oldest first), `sort=PTS&dir=asc` (box score); in Season, `team=DEN` or `team=followed`, `q=jokic`, `all=1`, `sort=ast&dir=asc`. Changing them replaces the URL rather than adding Back-button steps.
 
