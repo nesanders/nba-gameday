@@ -40,7 +40,7 @@ function summary(d) {
       })) })),
     },
     plays: (d.plays || []).map(p => pick(p, ['id', 'sequenceNumber', 'type', 'text', 'awayScore', 'homeScore', 'period', 'clock',
-      'scoringPlay', 'scoreValue', 'team', 'participants', 'shootingPlay', 'pointsAttempted'])).map(p => ({ ...p, type: pick(p.type, ['id', 'text']),
+      'scoringPlay', 'scoreValue', 'team', 'participants', 'shootingPlay', 'pointsAttempted', 'coordinate'])).map(p => ({ ...p, type: pick(p.type, ['id', 'text']),
       period: pick(p.period, ['number']), clock: pick(p.clock, ['displayValue']) })),
   };
 }
@@ -49,7 +49,7 @@ function summary(d) {
 const ref = r => r && { $ref: r.$ref };
 function corePlays(d) {
   return { ...pick(d, ['count', 'pageIndex', 'pageSize', 'pageCount']), items: d.items.map(p => ({
-    ...pick(p, ['id', 'sequenceNumber', 'text', 'awayScore', 'homeScore', 'scoringPlay', 'scoreValue', 'shootingPlay', 'pointsAttempted']),
+    ...pick(p, ['id', 'sequenceNumber', 'text', 'awayScore', 'homeScore', 'scoringPlay', 'scoreValue', 'shootingPlay', 'pointsAttempted', 'coordinate']),
     type: pick(p.type, ['id', 'text']), period: pick(p.period, ['number']), clock: pick(p.clock, ['displayValue']),
     ...(p.team ? { team: ref(p.team) } : {}),
     ...(p.participants ? { participants: p.participants.map(x => ({ athlete: ref(x.athlete), type: x.type })) } : {}),
