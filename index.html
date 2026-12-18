@@ -1573,6 +1573,8 @@ function renderFlow() {
 if (typeof matchMedia === 'function') matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if (state.gameId) { renderFlow(); renderShots(); } renderListing(); });
 
 // ---------------------------------------------------------------- shot chart
+// phones start on the half court (a full court is too small to read there); the URL only records a different choice
+const shotViewDefault = () => (typeof matchMedia === 'function' && matchMedia('(max-width:699px)').matches ? 'half' : 'full');
 const SHOT_FADE_N = 40;                 // a shot is fully faded after this many newer ones (with fading on)
 const SHOT_MIN_OP = 0.12;
 const SHOT_KINDS = [['all', 'All shot types'], ['jump', 'Jumpers'], ['layup', 'Layups'], ['dunk', 'Dunks'], ['tip', 'Tips']];
@@ -2567,7 +2569,7 @@ function writeViewState(q) {
     if (!state.newest) q.set('po', 'old');
     if (state.shotTeam) q.set('st', state.shotTeam);
     if (!state.shotFade) q.set('sf', '0');
-    if (state.shotView === 'half') q.set('sv', 'half');
+    if (state.shotView !== shotViewDefault()) q.set('sv', state.shotView);
     if (state.shotQ !== 'all') q.set('sq', state.shotQ);
     if (state.shotKind !== 'all') q.set('sk', state.shotKind);
     if (state.shotRes !== 'all') q.set('sr', state.shotRes);
@@ -2598,7 +2600,7 @@ function readViewState(q, view) {
     state.newest = q.get('po') !== 'old';
     state.shotTeam = /^[A-Z]{2,4}$/.test(q.get('st') || '') ? q.get('st') : '';
     state.shotFade = q.get('sf') !== '0';
-    state.shotView = q.get('sv') === 'half' ? 'half' : 'full';
+    state.shotView = ['full', 'half'].includes(q.get('sv')) ? q.get('sv') : shotViewDefault();
     state.shotQ = /^\d{1,2}$/.test(q.get('sq') || '') ? q.get('sq') : 'all';
     state.shotKind = SHOT_KINDS.some(([k]) => k === q.get('sk')) ? q.get('sk') : 'all';
     state.shotRes = SHOT_RES.some(([k]) => k === q.get('sr')) ? q.get('sr') : 'all';

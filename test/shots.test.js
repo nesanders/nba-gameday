@@ -185,3 +185,16 @@ test('team abbreviation from the URL that is not in the game is ignored', async 
   const app = await boot({ hash: '#g=' + G + '&t=shots&st=ZZZ', routes: routes() });
   await app.settle(() => app.$$('#shots .sh-shot').length === LOCATED.length);
 });
+
+test('on a phone-sized screen the court starts as a half court; choosing full court is what the URL records', async () => {
+  const app = await boot({ hash: '#g=' + G + '&t=shots', routes: routes(), narrow: true });
+  await app.settle(() => app.$$('#shots .sh-shot').length === LOCATED.length);
+  assert.equal(app.$('#shots svg').getAttribute('viewBox'), '-1.5 -1.5 53 50');
+  assert.doesNotMatch(app.window.location.hash, /sv=/);
+  Array.from(app.$$('#shots .seg button')).find(b => b.textContent === 'Full court').click();
+  await app.settle(() => app.$('#shots svg').getAttribute('viewBox') === '-1.5 -1.5 97 53');
+  assert.match(app.window.location.hash, /sv=full/);
+  const wide = await boot({ hash: '#g=' + G + '&t=shots&sv=half', routes: routes() });
+  await wide.settle(() => wide.$$('#shots .sh-shot').length === LOCATED.length);
+  assert.equal(wide.$('#shots svg').getAttribute('viewBox'), '-1.5 -1.5 53 50');
+});
