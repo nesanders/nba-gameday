@@ -31,11 +31,83 @@ test('the Shots tab draws one marker per located attempt: filled for makes, cros
   assert.deepEqual([m, a], [made, LOCATED.length]);
 });
 
-test('the basket sits where the court lines put it: made 2s cluster around (25, 5.25)', () => {
-  const twos = LOCATED.filter(p => p.pointsAttempted === 2).map(p => Math.hypot(p.coordinate.x - 25, p.coordinate.y - 5.25)).sort((a, b) => a - b);
-  assert.ok(twos[twos.length >> 1] < 8, 'median two-pointer is near the rim');
-  const threes = LOCATED.filter(p => p.pointsAttempted === 3).map(p => Math.hypot(p.coordinate.x - 25, p.coordinate.y - 5.25)).sort((a, b) => a - b);
-  assert.ok(threes[threes.length >> 1] > 21 && threes[threes.length >> 1] < 26, 'median three-pointer is out at the arc');
+// Ground truth for the coordinate system: every 2 vs 3 attempt must fall on the right side of the real three-point line
+// (23.75 ft arc, 22 ft corners) drawn around the basket at (25, 0). With the hoop at 5.25 instead, 37 of 178 would be wrong.
+test('coordinates are measured from the basket: the real arc separates every two from every three', () => {
+  const is3 = (c, y0) => { const dx = Math.abs(c.x - 25); return c.y - y0 <= Math.sqrt(23.75 ** 2 - 22 ** 2) ? dx >= 22 : Math.hypot(dx, c.y - y0) >= 23.75; };
+  const shots = LOCATED.filter(p => p.pointsAttempted === 2 || p.pointsAttempted === 3);
+  assert.equal(shots.filter(p => is3(p.coordinate, 0) !== (p.pointsAttempted === 3)).length, 0);
+  assert.ok(shots.filter(p => is3(p.coordinate, 5.25) !== (p.pointsAttempted === 3)).length > 20, 'the old assumption fails');
+});
+
+test('full court (default): away shoots at the left basket, home at the right; half court overlays both on one basket', async () => {
+  const app = await boot({ hash: '#g=' + G + '&t=shots', routes: routes() });
+  await app.settle(() => app.$$('#shots .sh-shot').length === LOCATED.length);
+  const awayId = app.eval('state.away.id'), homeId = app.eval('state.home.id');
+  const cx = g => +g.querySelector('.sh-ring').getAttribute('cx');
+  const ids = new Map(FULL.plays.map(p => [p.id, p.team?.id]));
+  const dots = app.$$('#shots .sh-shot').map(g => [ids.get(g.dataset.id), cx(g)]);
+  const near = (id, f) => dots.filter(([t]) => t === id).map(([, x]) => x).filter(f).length;
+  const mine = id => dots.filter(([t]) => t === id).length;
+  assert.ok(near(awayId, x => x < 47) / mine(awayId) > 0.9, 'away shots sit on the left half');
+  assert.ok(near(homeId, x => x > 47) / mine(homeId) > 0.9, 'home shots sit on the right half');
+  assert.equal(app.$('#shots svg').getAttribute('viewBox'), '-1.5 -1.5 97 53');
+  Array.from(app.$$('#shots .seg button')).find(b => b.textContent === 'Half court').click();
+  await app.settle(() => app.$('#shots svg').getAttribute('viewBox') === '-1.5 -1.5 53 50');
+  assert.match(app.window.location.hash, /sv=half/);
+  assert.ok(app.$$('#shots .sh-shot').every(g => cx(g) >= -1 && cx(g) <= 51), 'all on one half court');
+});
+
+test('filters: quarter, shot type, result and player narrow the shots; zones and FG summary follow; all are in the URL', async () => {
+  const app = await boot({ hash: '#g=' + G + '&t=shots', routes: routes() });
+  await app.settle(() => app.$$('#shots .sh-shot').length === LOCATED.length);
+  const count = () => app.$$('#shots .sh-shot').length;
+  const pick = async (label, value, n) => {
+    const sel = app.$('#shots select[aria-label="' + label + '"]');
+    sel.value = value; sel.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+    await app.settle(() => count() === n);
+  };
+  await pick('Quarter', '2', LOCATED.filter(p => p.period.number === 2).length);
+  assert.match(app.window.location.hash, /sq=2/);
+  await pick('Quarter', 'all', LOCATED.length);
+  await pick('Result', 'made', LOCATED.filter(p => p.scoringPlay).length);
+  await pick('Result', 'missed', LOCATED.filter(p => !p.scoringPlay).length);
+  await pick('Result', 'all', LOCATED.length);
+  await pick('Shot type', 'dunk', LOCATED.filter(p => /dunk/i.test(p.type.text)).length);
+  assert.match(app.window.location.hash, /sk=dunk/);
+  await pick('Shot type', 'layup', LOCATED.filter(p => !/dunk/i.test(p.type.text) && /layup|finger roll/i.test(p.type.text)).length);
+  await pick('Shot type', 'all', LOCATED.length);
+  const opts = Array.from(app.$('#shots select[aria-label="Player"]').options);
+  assert.ok(opts.length > 10, 'every shooter is listed');
+  const top = opts[1], name = top.value, mineN = +top.textContent.match(/(\d+)$/)[1];
+  await pick('Player', name, mineN);
+  assert.match(app.window.location.hash, /sp=/);
+  assert.equal(app.$$('#shots .sh-sum span:not(.sh-key)').length, 2);
+  const again = await boot({ hash: '#g=' + G + '&t=shots&sp=' + encodeURIComponent(name) + '&sr=made&sq=1', routes: routes() });
+  await again.settle(() => again.$$('#shots .sh-shot').length >= 0 && again.$$('#shots select').length === 4);
+  assert.equal(again.$('#shots select[aria-label="Player"]').value, name);
+  assert.equal(again.$('#shots select[aria-label="Result"]').value, 'made');
+  assert.equal(again.$('#shots select[aria-label="Quarter"]').value, '1');
+});
+
+test('the zone line splits every two-pointer into rim / paint / mid and agrees with the FG total', async () => {
+  const app = await boot({ hash: '#g=' + G + '&t=shots', routes: routes() });
+  await app.settle(() => app.$$('#shots .sh-shot').length === LOCATED.length);
+  for (const line of app.$$('#shots .sh-sum span:not(.sh-key)')) {
+    const [fg3] = [line.firstChild.nextSibling.textContent];
+    const fg = fg3.match(/FG (\d+)\/(\d+) · 3P (\d+)\/(\d+)/), z = [...line.querySelector('small').textContent.matchAll(/(\d+)\/(\d+)/g)].map(m => [+m[1], +m[2]]);
+    assert.equal(z.length, 3);
+    assert.equal(z.reduce((a, [, n]) => a + n, 0), +fg[2] - +fg[4], 'two-point attempts = rim + paint + mid');
+    assert.equal(z.reduce((a, [m]) => a + m, 0), +fg[1] - +fg[3]);
+  }
+});
+
+test('filters with nothing to show say so; an unknown player is kept in the list', async () => {
+  const app = await boot({ hash: '#g=' + G + '&t=shots&sp=Nobody%20Here', routes: routes() });
+  await app.settle(() => app.$$('#shots select').length === 4);
+  assert.equal(app.$$('#shots .sh-shot').length, 0);
+  assert.match(app.$('#shots .fl-readout').textContent, /No shots match/);
+  assert.equal(app.$('#shots select[aria-label="Player"]').value, 'Nobody Here');
 });
 
 test('older shots fade by default (newest fully opaque); the toggle turns it off and the URL remembers', async () => {

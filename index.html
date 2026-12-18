@@ -209,6 +209,9 @@ th{font-weight:600;color:var(--muted);background:var(--card);cursor:help}
 .sh-bar{display:flex;flex-wrap:wrap;gap:.35rem .9rem;align-items:center;margin:.1rem 0 .3rem}
 .sh-bar label{display:inline-flex;gap:.35em;align-items:center;font-size:13px;cursor:pointer}
 .sh-sum{display:flex;flex-wrap:wrap;gap:.1rem 1.2rem;font-size:13px;font-variant-numeric:tabular-nums;margin:.1rem 0}
+.sh-sum small{display:block;font-size:11.5px;color:var(--muted)}
+.sh-svg.full{max-width:none}
+.sh-bar select{max-width:100%;min-width:0;flex:1 1 9em}
 .sh-sum .sw{display:inline-block;width:.7em;height:.7em;border-radius:50%;margin-right:.35em}
 .sh-svg{width:100%;max-width:640px;height:auto;display:block;margin:0 auto;touch-action:pan-y;user-select:none;-webkit-user-select:none}
 .sh-svg{--floor:#f0e2c8;--ln:#7a6a52;--halo:#f0e2c8;border-radius:8px;border:1px solid var(--line)}
@@ -439,7 +442,7 @@ const state = {
   gameId: null, gameState: null, statusName: '', clock: '', detail: '', sbError: false, broadcast: '',
   away: null, home: null,
   plays: [], filter: 'all', period: 'all', newest: true,
-  shotTeam: '', shotFade: true, shotSel: null, shotSeen: null,   // shot chart: team abbreviation ('' = both), fade older shots, selected shot id, ids already drawn
+  shotTeam: '', shotFade: true, shotView: 'full', shotQ: 'all', shotKind: 'all', shotRes: 'all', shotWho: '', shotSel: null, shotSeen: null,   // shot chart: team ('' = both), fade, court view, filters, selected shot id, ids already drawn
   box: null,
   top: store.get('nbapbp.top'),   // team abbreviation the user wants on top
   sort: { key: 'GS', dir: -1 },    // box score sort { key: column header, dir: 1 asc | -1 desc }: starters, then GmSc
@@ -957,7 +960,7 @@ function openGame(id) {
 function selectGame(id) {
   if (id === state.gameId && (state.plays.length || state.box)) { renderGames(); return; }
   stop('pbp'); stop('ld'); resetLive();
-  Object.assign(state, { gameId: id, plays: [], box: null, filter: 'all', period: 'all', shotSel: null, shotSeen: null });
+  Object.assign(state, { gameId: id, plays: [], box: null, filter: 'all', period: 'all', shotQ: 'all', shotWho: '', shotSel: null, shotSeen: null });
   syncMode();
   periodCount = 0; filterKey = '';
   $('#period').replaceChildren(new Option('All', 'all'));
@@ -1127,15 +1130,16 @@ function renderScore(detail) {
 }
 
 // ---------------------------------------------------------------- plays
-// ESPN puts every shot on one half court: x 0-50 across, y 0-47 from the baseline, basket at about (25, 5.25).
+// ESPN puts every shot on one half court, in feet: x 0-50 across, y measured from the BASKET (0) toward half court; the baseline is at y = -5.25.
 // Free throws (and anything unlocated) carry a huge negative sentinel instead; those become null.
-const shotXY = c => c && c.x >= -2 && c.x <= 52 && c.y >= -2 && c.y <= 50 ? [c.x, c.y] : null;
+const shotXY = c => c && c.x >= -2 && c.x <= 52 && c.y >= -7 && c.y <= 52 ? [c.x, c.y] : null;
 const norm = p => ({
   id: String(p.id ?? p.sequenceNumber), text: p.text || p.type?.text || '', type: p.type?.text || '',
   period: p.period?.number || 0, clock: p.clock?.displayValue || '',
   teamId: p.team?.id != null ? String(p.team.id) : null,
   scoring: !!p.scoringPlay, value: p.scoreValue || 0, away: p.awayScore, home: p.homeScore,
   shoot: !!p.shootingPlay, att: p.pointsAttempted || 0,          // shot attempts: 1 = free throw, 2/3 = field goal
+  who: p.shootingPlay ? shooterOf(p.text || '') : '',                // shooter's name, from the text
   xy: shotXY(p.coordinate),                                      // [x, y] in feet on a half court, or null
 });
 // core-API plays link the team as a $ref URL (…/teams/14?…) instead of an object with an id
@@ -1571,21 +1575,54 @@ if (typeof matchMedia === 'function') matchMedia('(prefers-color-scheme: dark)')
 // ---------------------------------------------------------------- shot chart
 const SHOT_FADE_N = 40;                 // a shot is fully faded after this many newer ones (with fading on)
 const SHOT_MIN_OP = 0.12;
+const SHOT_KINDS = [['all', 'All shot types'], ['jump', 'Jumpers'], ['layup', 'Layups'], ['dunk', 'Dunks'], ['tip', 'Tips']];
+const SHOT_RES = [['all', 'All results'], ['made', 'Made'], ['missed', 'Missed']];
+const shotKind = p => /dunk/i.test(p.type) ? 'dunk' : /layup|finger roll/i.test(p.type) ? 'layup' : /tip/i.test(p.type) ? 'tip' : 'jump';
+// ESPN's "(blocker) blocks (shooter) 's layup" lists the blocker first
+const shooterOf = text => { const m = /^(.+?) blocks (.+?) ?'s /.exec(text) || /^(.+?) (?:makes|misses)\b/.exec(text); return m ? m[m.length - 1] : ''; };
+// where a shot sits in the zone summary: restricted area, rest of the paint, other two-pointers, threes
+function shotZone(p) {
+  if (p.att === 3) return 'three';
+  if (Math.hypot(p.xy[0] - 25, p.xy[1]) <= 4) return 'rim';
+  return Math.abs(p.xy[0] - 25) <= 8 && p.xy[1] <= 13.75 ? 'paint' : 'mid';        // the free-throw line is 13.75 ft from the basket
+}
+const SHOT_ZONES = [['rim', 'Rim'], ['paint', 'Paint'], ['mid', 'Mid'], ['three', '3PT']];
 
-// Half court in feet, baseline at the bottom: paint 16 x 19, free-throw circle r 6, restricted area r 4, three-point arc r 23.75 (22 in the corners), centre circle r 6
-// The floor is hardwood with the home team's colour in the paint and centre circle, like its real court.
-function courtLines(home) {
-  const g = svgEl('g', { class: 'sh-court', transform: 'translate(0 47) scale(1 -1)' }), hc = home || 'var(--accent)';
+// One half court in feet (x across 0-50, y up from the baseline, basket at (25, 5.25)): paint 16 x 19, free-throw circle r 6, restricted area r 4,
+// three-point arc r 23.75 (22 in the corners), centre-circle half r 6. Drawn y-up; callers place it with a transform.
+function halfCourt(color) {
+  const g = svgEl('g');
   g.append(
-    svgEl('rect', { class: 'sh-floor', x: -1.5, y: -1.5, width: 53, height: 50 }),
-    ...Array.from({ length: 19 }, (_, i) => svgEl('line', { class: 'sh-plank', x1: 2.5 * (i + 1), y1: 0, x2: 2.5 * (i + 1), y2: 47 })),   // faint floorboards
-    svgEl('rect', { class: 'sh-edge', x: 0, y: 0, width: 50, height: 47 }),
-    svgEl('rect', { x: 17, y: 0, width: 16, height: 19, style: 'fill:' + hc + ';fill-opacity:.3;stroke:' + hc }),
+    svgEl('rect', { x: 17, y: 0, width: 16, height: 19, style: 'fill:' + color + ';fill-opacity:.3;stroke:' + color }),
     svgEl('path', { d: 'M19 19 A6 6 0 0 0 31 19' }), svgEl('path', { d: 'M19 19 A6 6 0 0 1 31 19', 'stroke-dasharray': '1 1' }),
     svgEl('path', { d: 'M21 5.25 A4 4 0 0 1 29 5.25' }),
     svgEl('path', { d: 'M3 0 V14.2 A23.75 23.75 0 0 0 47 14.2 V0' }),
     svgEl('line', { x1: 22, y1: 4, x2: 28, y2: 4 }), svgEl('circle', { cx: 25, cy: 5.25, r: 0.75 }),
-    svgEl('path', { d: 'M19 47 A6 6 0 0 1 31 47', style: 'stroke:' + hc + ';stroke-width:.5' }));
+    svgEl('path', { d: 'M19 47 A6 6 0 0 1 31 47', style: 'stroke:' + color + ';stroke-width:.5' }));
+  return g;
+}
+
+// Hardwood with faint floorboards and a firm boundary. Half view: one court, home colours. Full view (like ESPN): away attacks the left basket, home the right.
+function courtLayer(full, ac, hc, away, home) {
+  const W = full ? 94 : 50, H = full ? 50 : 47, g = svgEl('g', { class: 'sh-court' });
+  g.append(svgEl('rect', { class: 'sh-floor', x: -1.5, y: -1.5, width: W + 3, height: H + 3 }));
+  for (let i = 1; i < 20; i++) {
+    const v = 2.5 * i;
+    if (full) g.append(svgEl('line', { class: 'sh-plank', x1: 0, y1: v, x2: W, y2: v }));
+    else g.append(svgEl('line', { class: 'sh-plank', x1: v, y1: 0, x2: v, y2: H }));
+  }
+  g.append(svgEl('rect', { class: 'sh-edge', x: 0, y: 0, width: W, height: H }));
+  if (!full) {
+    const c = svgEl('g', { transform: 'translate(0 47) scale(1 -1)' });
+    c.append(halfCourt(hc));
+    g.append(c, svgEl('text', { class: 'sh-home', x: 25, y: 3.5, 'text-anchor': 'middle', 'font-size': 2.5, fill: hc, 'fill-opacity': 0.75 }, home.abbr));
+  } else {
+    const l = svgEl('g', { transform: 'matrix(0 1 1 0 0 0)' }), r = svgEl('g', { transform: 'matrix(0 -1 -1 0 94 50)' });
+    l.append(halfCourt(ac)); r.append(halfCourt(hc));
+    g.append(l, r, svgEl('line', { x1: 47, y1: 0, x2: 47, y2: 50 }));
+    for (const [t, x, col] of [[away, 9.5, ac], [home, 84.5, hc]])      // each team's name in its own paint
+      g.append(svgEl('text', { class: 'sh-home', x, y: 26.4, 'text-anchor': 'middle', 'font-size': 4.2, fill: col, 'fill-opacity': 0.55 }, t.abbr));
+  }
   return g;
 }
 
@@ -1597,43 +1634,68 @@ function renderShots() {
     return;
   }
   const c = teamColors(away, home), col = id => (id === away.id ? c.a : c.h);
+  const raw = t => (hexRgb(t.color) ? '#' + t.color.replace('#', '') : col(t.id));    // a team's own colour for its end of the court
+  const full = state.shotView !== 'half';
   const team = state.shotTeam === away.abbr ? away : state.shotTeam === home.abbr ? home : null;
   const all = state.plays.filter(p => p.shoot && p.xy && (p.teamId === away.id || p.teamId === home.id));
-  const shots = team ? all.filter(p => p.teamId === team.id) : all;
+  const base = all.filter(p => (state.shotQ === 'all' || String(p.period) === state.shotQ) && (state.shotKind === 'all' || shotKind(p) === state.shotKind) &&
+    (state.shotRes === 'all' || (state.shotRes === 'made') === p.scoring) && (!state.shotWho || p.who === state.shotWho));
+  const shots = team ? base.filter(p => p.teamId === team.id) : base;
   const fresh = state.shotSeen ? new Set(all.filter(p => !state.shotSeen.has(p.id)).map(p => p.id)) : new Set();
   state.shotSeen = new Set(all.map(p => p.id));
 
-  const bar = el('div', 'sh-bar'), seg = el('span', 'seg');
-  for (const [v, label] of [['', 'Both'], [away.abbr, away.abbr], [home.abbr, home.abbr]]) {
-    const b = el('button', null, label);
-    b.setAttribute('aria-pressed', String((team ? team.abbr : '') === v));
-    b.onclick = () => { state.shotTeam = v; renderShots(); writeHash(); };
-    seg.append(b);
-  }
-  const lab = el('label'), cb = el('input');
+  const seg = (items, cur, set) => {
+    const s = el('span', 'seg');
+    for (const [v, label] of items) { const b = el('button', null, label); b.setAttribute('aria-pressed', String(cur === v)); b.onclick = () => { set(v); renderShots(); writeHash(); }; s.append(b); }
+    return s;
+  };
+  const select = (label, items, cur, set) => {
+    const s = el('select'); s.setAttribute('aria-label', label);
+    for (const [v, t] of items) s.append(new Option(t, v));
+    s.value = items.some(([v]) => v === cur) ? cur : items[0][0];
+    s.onchange = () => { set(s.value); renderShots(); writeHash(); };
+    return s;
+  };
+  const bar = el('div', 'sh-bar'), lab = el('label'), cb = el('input');
   cb.type = 'checkbox'; cb.checked = state.shotFade;
   cb.onchange = () => { state.shotFade = cb.checked; renderShots(); writeHash(); };
   lab.append(cb, 'Fade older shots');
-  bar.append(seg, lab);
+  bar.append(seg([['', 'Both'], [away.abbr, away.abbr], [home.abbr, home.abbr]], team ? team.abbr : '', v => { state.shotTeam = v; }),
+    seg([['full', 'Full court'], ['half', 'Half court']], full ? 'full' : 'half', v => { state.shotView = v; }), lab);
+
+  const periods = [...new Set(all.map(p => p.period).concat(state.shotQ === 'all' ? [] : [+state.shotQ]))].sort((a, b) => a - b);
+  const who = new Map();
+  for (const p of all) if (p.who) { const w = who.get(p.who) || { n: 0, t: p.teamId === away.id ? 0 : 1, abbr: p.teamId === away.id ? away.abbr : home.abbr }; w.n++; who.set(p.who, w); }
+  const players = [...who].sort((a, b) => a[1].t - b[1].t || b[1].n - a[1].n).map(([n, w]) => [n, n + ' (' + w.abbr + ') ' + w.n]);
+  if (state.shotWho && !who.has(state.shotWho)) players.push([state.shotWho, state.shotWho]);
+  const filters = el('div', 'sh-bar');
+  filters.append(select('Quarter', [['all', 'All quarters'], ...periods.map(n => [String(n), periodTitle(n)])], state.shotQ, v => { state.shotQ = v; }),
+    select('Shot type', SHOT_KINDS, state.shotKind, v => { state.shotKind = v; }),
+    select('Result', SHOT_RES, state.shotRes, v => { state.shotRes = v; }),
+    select('Player', [['', 'All players'], ...players], state.shotWho, v => { state.shotWho = v; }));
 
   const sum = el('div', 'sh-sum');
   for (const t of team ? [team] : [away, home]) {
-    const mine = all.filter(p => p.teamId === t.id), m = a => a.filter(p => p.scoring).length;
-    const th = mine.filter(p => p.att === 3), line = el('span');
-    const sw = el('i', 'sw'); sw.style.background = col(t.id);
-    line.append(sw, t.abbr + ' FG ' + m(mine) + '/' + mine.length + ' · 3P ' + m(th) + '/' + th.length);
+    const mine = base.filter(p => p.teamId === t.id), m = a => a.filter(p => p.scoring).length;
+    const th = mine.filter(p => p.att === 3), line = el('span'), sw = el('i', 'sw');
+    sw.style.background = col(t.id);
+    line.append(sw, t.abbr + ' FG ' + m(mine) + '/' + mine.length + ' · 3P ' + m(th) + '/' + th.length,
+      el('small', null, SHOT_ZONES.filter(([z]) => z !== 'three').map(([z, name]) => { const zs = mine.filter(p => shotZone(p) === z); return name + ' ' + m(zs) + '/' + zs.length; }).join(' · ')));
     sum.append(line);
   }
   sum.append(el('span', 'sh-key', '● made   ✕ missed'));
 
-  const svg = svgEl('svg', { viewBox: '-1.5 -1.5 53 50', class: 'sh-svg', role: 'img',
+  const svg = svgEl('svg', { viewBox: full ? '-1.5 -1.5 97 53' : '-1.5 -1.5 53 50', class: 'sh-svg' + (full ? ' full' : ''), role: 'img',
     'aria-label': 'Shot chart: ' + shots.length + ' field goal attempts' });
-  const hcol = hexRgb(home.color) ? '#' + home.color.replace('#', '') : c.h;
-  svg.append(courtLines(hcol),
-    svgEl('text', { class: 'sh-home', x: 25, y: 3.5, 'text-anchor': 'middle', 'font-size': 2.5, fill: hcol, 'fill-opacity': 0.75 }, home.abbr));
+  svg.append(courtLayer(full, raw(away), raw(home), away, home));
+  // data y is from the basket; the court is drawn from the baseline (5.25 ft behind it). Backcourt heaves stay on the half-court view's edge.
+  const pos = p => {
+    const y = p.xy[1] + 5.25, x = p.xy[0];
+    return !full ? [x, 47 - Math.min(47, y)] : p.teamId === away.id ? [y, x] : [94 - y, 50 - x];
+  };
   const dots = svgEl('g');
   shots.forEach((p, i) => {
-    const age = shots.length - 1 - i, color = col(p.teamId), [x, y] = [p.xy[0], 47 - p.xy[1]];
+    const age = shots.length - 1 - i, color = col(p.teamId), [x, y] = pos(p);
     const g = svgEl('g', { class: 'sh-shot' + (p.id === state.shotSel ? ' sel' : ''), 'data-id': p.id,
       opacity: state.shotFade ? Math.max(SHOT_MIN_OP, 1 - age / SHOT_FADE_N).toFixed(2) : 1 });
     g.append(svgEl('circle', { class: 'sh-ring', cx: x, cy: y, r: 1.35, fill: 'transparent' }));
@@ -1654,9 +1716,10 @@ function renderShots() {
   svg.onpointerover = svg.onclick = e => { const g = e.target.closest?.('.sh-shot'); if (g) show(g.dataset.id); };
   show(shots.some(p => p.id === state.shotSel) ? state.shotSel : null);
   if (!all.length) readout.textContent = 'No shot locations in this game yet.';
+  else if (!shots.length) readout.textContent = 'No shots match these filters.';
 
   const root = el('div', 'sh-root');
-  root.append(bar, sum, readout, svg);
+  root.append(bar, filters, sum, readout, svg);
   pane.replaceChildren(root);
 }
 
@@ -2504,6 +2567,11 @@ function writeViewState(q) {
     if (!state.newest) q.set('po', 'old');
     if (state.shotTeam) q.set('st', state.shotTeam);
     if (!state.shotFade) q.set('sf', '0');
+    if (state.shotView === 'half') q.set('sv', 'half');
+    if (state.shotQ !== 'all') q.set('sq', state.shotQ);
+    if (state.shotKind !== 'all') q.set('sk', state.shotKind);
+    if (state.shotRes !== 'all') q.set('sr', state.shotRes);
+    if (state.shotWho) q.set('sp', state.shotWho);
     if (state.sort.key !== 'GS' || state.sort.dir !== -1) {
       q.set('sort', state.sort.key);
       if (state.sort.dir !== boxDefaultDir(state.sort.key)) q.set('dir', state.sort.dir > 0 ? 'asc' : 'desc');
@@ -2530,6 +2598,11 @@ function readViewState(q, view) {
     state.newest = q.get('po') !== 'old';
     state.shotTeam = /^[A-Z]{2,4}$/.test(q.get('st') || '') ? q.get('st') : '';
     state.shotFade = q.get('sf') !== '0';
+    state.shotView = q.get('sv') === 'half' ? 'half' : 'full';
+    state.shotQ = /^\d{1,2}$/.test(q.get('sq') || '') ? q.get('sq') : 'all';
+    state.shotKind = SHOT_KINDS.some(([k]) => k === q.get('sk')) ? q.get('sk') : 'all';
+    state.shotRes = SHOT_RES.some(([k]) => k === q.get('sr')) ? q.get('sr') : 'all';
+    state.shotWho = (q.get('sp') || '').slice(0, 60);
     if (state.plays.length) renderShots();
     const k = q.get('sort'), key = k === 'Player' || COLS.some(c => c.h === k) ? k : 'GS';
     state.sort = { key, dir: dir ?? boxDefaultDir(key) };
