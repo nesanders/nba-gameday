@@ -211,7 +211,11 @@ th{font-weight:600;color:var(--muted);background:var(--card);cursor:help}
 .sh-sum{display:flex;flex-wrap:wrap;gap:.1rem 1.2rem;font-size:13px;font-variant-numeric:tabular-nums;margin:.1rem 0}
 .sh-sum .sw{display:inline-block;width:.7em;height:.7em;border-radius:50%;margin-right:.35em}
 .sh-svg{width:100%;max-width:640px;height:auto;display:block;margin:0 auto;touch-action:pan-y;user-select:none;-webkit-user-select:none}
-.sh-court *{fill:none;stroke:var(--muted);stroke-width:.25;opacity:.75}
+.sh-svg{--floor:#f0e2c8;--ln:#7a6a52}
+@media (prefers-color-scheme:dark){.sh-svg{--floor:#2b241a;--ln:#a8998a}}
+.sh-court *{fill:none;stroke:var(--ln);stroke-width:.25;opacity:.85}
+.sh-court .sh-floor{fill:var(--floor);stroke:none;opacity:1}
+.sh-home{font-weight:800;letter-spacing:.15em;pointer-events:none}
 .sh-shot{cursor:pointer}
 .sh-shot.sel .sh-ring{stroke:var(--fg);stroke-width:.3;fill:none}
 .sh-new{fill:none;stroke-width:.35;transform-box:fill-box;transform-origin:center;animation:shnew 1.6s ease-out forwards;pointer-events:none}
@@ -1564,16 +1568,17 @@ const SHOT_FADE_N = 40;                 // a shot is fully faded after this many
 const SHOT_MIN_OP = 0.12;
 
 // Half court in feet, baseline at the bottom: paint 16 x 19, free-throw circle r 6, restricted area r 4, three-point arc r 23.75 (22 in the corners), centre circle r 6
-function courtLines() {
-  const g = svgEl('g', { class: 'sh-court', transform: 'translate(0 47) scale(1 -1)' });
+// The floor is hardwood with the home team's colour in the paint and centre circle, like its real court.
+function courtLines(home) {
+  const g = svgEl('g', { class: 'sh-court', transform: 'translate(0 47) scale(1 -1)' }), hc = home || 'var(--accent)';
   g.append(
-    svgEl('rect', { x: 0, y: 0, width: 50, height: 47 }),
-    svgEl('rect', { x: 17, y: 0, width: 16, height: 19 }),
+    svgEl('rect', { class: 'sh-floor', x: -1.5, y: -1.5, width: 53, height: 50 }),
+    svgEl('rect', { x: 17, y: 0, width: 16, height: 19, style: 'fill:' + hc + ';fill-opacity:.3;stroke:' + hc }),
     svgEl('path', { d: 'M19 19 A6 6 0 0 0 31 19' }), svgEl('path', { d: 'M19 19 A6 6 0 0 1 31 19', 'stroke-dasharray': '1 1' }),
     svgEl('path', { d: 'M21 5.25 A4 4 0 0 1 29 5.25' }),
     svgEl('path', { d: 'M3 0 V14.2 A23.75 23.75 0 0 0 47 14.2 V0' }),
     svgEl('line', { x1: 22, y1: 4, x2: 28, y2: 4 }), svgEl('circle', { cx: 25, cy: 5.25, r: 0.75 }),
-    svgEl('path', { d: 'M19 47 A6 6 0 0 1 31 47' }));
+    svgEl('path', { d: 'M19 47 A6 6 0 0 1 31 47', style: 'stroke:' + hc + ';stroke-width:.5' }));
   return g;
 }
 
@@ -1615,7 +1620,9 @@ function renderShots() {
 
   const svg = svgEl('svg', { viewBox: '-1.5 -1.5 53 50', class: 'sh-svg', role: 'img',
     'aria-label': 'Shot chart: ' + shots.length + ' field goal attempts' });
-  svg.append(courtLines());
+  const hcol = hexRgb(home.color) ? '#' + home.color.replace('#', '') : c.h;
+  svg.append(courtLines(hcol),
+    svgEl('text', { class: 'sh-home', x: 25, y: 4.6, 'text-anchor': 'middle', 'font-size': 3.4, fill: hcol, 'fill-opacity': 0.5 }, home.abbr));
   const dots = svgEl('g');
   shots.forEach((p, i) => {
     const age = shots.length - 1 - i, color = col(p.teamId), [x, y] = [p.xy[0], 47 - p.xy[1]];
