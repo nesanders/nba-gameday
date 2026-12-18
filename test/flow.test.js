@@ -241,7 +241,7 @@ test('tabs: Game flow is a third tab; it is saved in the URL and restored', asyn
   const app = await boot({ hash: '#g=' + REG, routes: routesFor(REG) });
   await app.settle(() => app.$$('#flow .qt').length === 2);
   assert.equal(app.$('#gameView').dataset.tab, 'plays');
-  assert.deepEqual(app.$$('#tabs button').map(b => b.textContent), ['Play-by-play', 'Box score', 'Game flow']);
+  assert.deepEqual(app.$$('#tabs button').map(b => b.textContent), ['Play-by-play', 'Box score', 'Game flow', 'Shots']);
   app.$('#tabs button[data-tab=flow]').click();
   assert.equal(app.window.location.hash, '#g=' + REG + '&t=flow');
   app.$('#tabs button[data-tab=box]').click();
