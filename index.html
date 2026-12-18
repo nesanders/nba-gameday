@@ -110,7 +110,7 @@ main{padding-top:.6rem;padding-bottom:1.5rem}
 }
 @media (min-width:1000px){
   /* plays on the left; on the right the tabs switch between the box score and the game flow */
-  #panes{grid-template-columns:minmax(300px,390px) minmax(0,1fr);align-items:start}
+  #panes{grid-template-columns:minmax(300px,390px) minmax(0,1fr);grid-template-rows:auto 1fr;align-items:start}
   #tabs{grid-column:2;grid-row:1;margin:0}
   #tabs button[data-tab=plays]{display:none}
   #gameView[data-tab=plays] #tabs button[data-tab=box]{background:var(--accent);border-color:var(--accent);color:#fff}
@@ -211,11 +211,16 @@ th{font-weight:600;color:var(--muted);background:var(--card);cursor:help}
 .sh-sum{display:flex;flex-wrap:wrap;gap:.1rem 1.2rem;font-size:13px;font-variant-numeric:tabular-nums;margin:.1rem 0}
 .sh-sum .sw{display:inline-block;width:.7em;height:.7em;border-radius:50%;margin-right:.35em}
 .sh-svg{width:100%;max-width:640px;height:auto;display:block;margin:0 auto;touch-action:pan-y;user-select:none;-webkit-user-select:none}
-.sh-svg{--floor:#f0e2c8;--ln:#7a6a52}
-@media (prefers-color-scheme:dark){.sh-svg{--floor:#2b241a;--ln:#a8998a}}
-.sh-court *{fill:none;stroke:var(--ln);stroke-width:.25;opacity:.85}
+.sh-svg{--floor:#f0e2c8;--ln:#7a6a52;--halo:#f0e2c8;border-radius:8px;border:1px solid var(--line)}
+@media (prefers-color-scheme:dark){.sh-svg{--floor:#2b241a;--ln:#a8998a;--halo:#2b241a}}
+.sh-court *{fill:none;stroke:var(--ln);stroke-width:.3;opacity:.9}
 .sh-court .sh-floor{fill:var(--floor);stroke:none;opacity:1}
-.sh-home{font-weight:800;letter-spacing:.15em;pointer-events:none}
+.sh-court .sh-plank{stroke-width:.08;opacity:.35}
+.sh-court .sh-edge{stroke-width:.55}
+.sh-home{font-weight:800;letter-spacing:.06em;pointer-events:none}
+.sh-key{color:var(--muted);margin-left:auto}
+.sh-halo{stroke:var(--halo);stroke-width:.35;paint-order:stroke}
+.sh-shot .sh-ring{transition:stroke .1s}
 .sh-shot{cursor:pointer}
 .sh-shot.sel .sh-ring{stroke:var(--fg);stroke-width:.3;fill:none}
 .sh-new{fill:none;stroke-width:.35;transform-box:fill-box;transform-origin:center;animation:shnew 1.6s ease-out forwards;pointer-events:none}
@@ -1573,6 +1578,8 @@ function courtLines(home) {
   const g = svgEl('g', { class: 'sh-court', transform: 'translate(0 47) scale(1 -1)' }), hc = home || 'var(--accent)';
   g.append(
     svgEl('rect', { class: 'sh-floor', x: -1.5, y: -1.5, width: 53, height: 50 }),
+    ...Array.from({ length: 19 }, (_, i) => svgEl('line', { class: 'sh-plank', x1: 2.5 * (i + 1), y1: 0, x2: 2.5 * (i + 1), y2: 47 })),   // faint floorboards
+    svgEl('rect', { class: 'sh-edge', x: 0, y: 0, width: 50, height: 47 }),
     svgEl('rect', { x: 17, y: 0, width: 16, height: 19, style: 'fill:' + hc + ';fill-opacity:.3;stroke:' + hc }),
     svgEl('path', { d: 'M19 19 A6 6 0 0 0 31 19' }), svgEl('path', { d: 'M19 19 A6 6 0 0 1 31 19', 'stroke-dasharray': '1 1' }),
     svgEl('path', { d: 'M21 5.25 A4 4 0 0 1 29 5.25' }),
@@ -1617,20 +1624,21 @@ function renderShots() {
     line.append(sw, t.abbr + ' FG ' + m(mine) + '/' + mine.length + ' · 3P ' + m(th) + '/' + th.length);
     sum.append(line);
   }
+  sum.append(el('span', 'sh-key', '● made   ✕ missed'));
 
   const svg = svgEl('svg', { viewBox: '-1.5 -1.5 53 50', class: 'sh-svg', role: 'img',
     'aria-label': 'Shot chart: ' + shots.length + ' field goal attempts' });
   const hcol = hexRgb(home.color) ? '#' + home.color.replace('#', '') : c.h;
   svg.append(courtLines(hcol),
-    svgEl('text', { class: 'sh-home', x: 25, y: 4.6, 'text-anchor': 'middle', 'font-size': 3.4, fill: hcol, 'fill-opacity': 0.5 }, home.abbr));
+    svgEl('text', { class: 'sh-home', x: 25, y: 3.5, 'text-anchor': 'middle', 'font-size': 2.5, fill: hcol, 'fill-opacity': 0.75 }, home.abbr));
   const dots = svgEl('g');
   shots.forEach((p, i) => {
     const age = shots.length - 1 - i, color = col(p.teamId), [x, y] = [p.xy[0], 47 - p.xy[1]];
     const g = svgEl('g', { class: 'sh-shot' + (p.id === state.shotSel ? ' sel' : ''), 'data-id': p.id,
       opacity: state.shotFade ? Math.max(SHOT_MIN_OP, 1 - age / SHOT_FADE_N).toFixed(2) : 1 });
     g.append(svgEl('circle', { class: 'sh-ring', cx: x, cy: y, r: 1.35, fill: 'transparent' }));
-    if (p.scoring) g.append(svgEl('circle', { cx: x, cy: y, r: 0.95, fill: color }));
-    else g.append(svgEl('path', { d: `M${x - 0.8} ${y - 0.8}l1.6 1.6m0 -1.6l-1.6 1.6`, stroke: color, 'stroke-width': 0.45, 'stroke-linecap': 'round', fill: 'none' }));
+    if (p.scoring) g.append(svgEl('circle', { class: 'sh-halo', cx: x, cy: y, r: 0.95, fill: color }));
+    else g.append(svgEl('path', { d: `M${x - 0.8} ${y - 0.8}l1.6 1.6m0 -1.6l-1.6 1.6`, stroke: color, 'stroke-width': 0.5, 'stroke-linecap': 'round', fill: 'none' }));
     if (fresh.has(p.id)) g.append(svgEl('circle', { class: 'sh-new', cx: x, cy: y, r: 1.2, stroke: color }));
     dots.append(g);
   });
