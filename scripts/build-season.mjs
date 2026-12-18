@@ -46,15 +46,17 @@ export const TMETRICS = {
   stl: { best: -1, v: r => r.stl }, blk: { best: -1, v: r => r.blk },
 };
 
-// indices of the rows that are in the top n by any metric (ties at the cut included)
+// Indices of the rows that are among the first n of any column in EITHER direction (highest first and lowest first).
+// The page sorts rows with a stable sort, so ties resolve in file order (chronological). Taking exactly the first n by
+// (value, file order) at each end makes the page's first n from the small file identical to its first n from the full data,
+// for every column and direction. Rows without a value (e.g. a shooting % without enough attempts) never rank.
+export const BEST_FORMAT = 2;                           // 1: highest/best end only (ties at the cut kept); 2: both ends
 export function topUnion(rows, cols, metrics, n = TOP) {
   const keep = new Set();
   const os = rows.map(r => obj(cols, r));
   for (const m of Object.values(metrics)) {
-    const vals = os.map((o, i) => [m.v(o), i]).filter(([v]) => v != null && Number.isFinite(v)).sort((a, b) => m.best * (a[0] - b[0]));
-    if (!vals.length) continue;
-    const cut = vals[Math.min(n, vals.length) - 1][0];
-    for (const [v, i] of vals) { if (m.best * (v - cut) > 0) break; keep.add(i); }
+    const vals = os.map((o, i) => [m.v(o), i]).filter(([v]) => v != null && Number.isFinite(v));
+    for (const dir of [-1, 1]) for (const [, i] of vals.slice().sort((a, b) => dir * (a[0] - b[0])).slice(0, n)) keep.add(i);
   }
   return [...keep].sort((a, b) => a - b);
 }
@@ -129,7 +131,7 @@ function subset(S, keepRows, keepTrows) {
 // The three output files from the full state.
 export function outputs(S, updated = new Date().toISOString()) {
   const full = { ...S, updated };
-  const best = { ...subset(S, topUnion(S.rows, PCOLS, PMETRICS), topUnion(S.trows, TCOLS, TMETRICS)), updated, top: TOP };
+  const best = { ...subset(S, topUnion(S.rows, PCOLS, PMETRICS), topUnion(S.trows, TCOLS, TMETRICS)), updated, top: TOP, format: BEST_FORMAT };
   const teamGames = S.teams.map((_, t) => S.trows.filter(r => r[1] === t).length);
   const agg = new Map();
   for (const r of S.rows) {
@@ -190,7 +192,10 @@ async function main() {
   }
   S.through = through;
   console.log(`added ${added} game(s); through ${through}; ${S.games.length} games, ${S.rows.length} player rows`);
-  if (!added) { console.log('nothing new; files unchanged'); return; }
+  // a new output format must reach the files even on a day with no new games
+  let format = 0;
+  try { format = JSON.parse(await readFile(join(dir, 'season-best.json'), 'utf8')).format || 1; } catch { /* no file yet */ }
+  if (!added && format === BEST_FORMAT) { console.log('nothing new; files unchanged'); return; }
   for (const [name, data] of Object.entries(outputs(S))) {
     const json = JSON.stringify(data);
     await writeFile(join(dir, name), json + '\n');

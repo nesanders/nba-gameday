@@ -1,6 +1,7 @@
 // Season data: the nightly builder (scripts/build-season.mjs) and the Season tab.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { boot, fixture, defaultRoutes } from './harness.js';
 import { emptyState, addGame, outputs, topUnion, PCOLS, TCOLS, PMETRICS, TMETRICS, SCOLS } from '../scripts/build-season.mjs';
 
@@ -40,16 +41,32 @@ test('builder: player and team rows match the box score totals, incl. team turno
   assert.ok(Math.abs(TMETRICS.ortg.v(det) - TMETRICS.drtg.v(atl)) < 1e-9, 'ratings agree from both sides');
 });
 
-test('builder: the small file contains the exact top n for every column (ties included)', () => {
+// the page's order: a stable sort by value, ties in file order (chronological); rows without a value never rank
+const firstN = (rows, cols, m, dir, n) => rows.map((r, i) => [m.v(obj(cols, r)), i]).filter(([v]) => v != null && Number.isFinite(v))
+  .sort((x, y) => dir * (x[0] - y[0])).slice(0, n).map(([, i]) => i);
+
+test('builder: the small file keeps exactly the first n at both ends of every column, and nothing else', () => {
   const S = season();
   for (const [rows, cols, metrics] of [[S.rows, PCOLS, PMETRICS], [S.trows, TCOLS, TMETRICS]]) {
-    const n = 5, keep = new Set(topUnion(rows, cols, metrics, n));
-    if (cols === PCOLS) assert.ok(keep.size < rows.length);   // (a 5-game sample keeps every team row)
-    for (const [k, m] of Object.entries(metrics)) {
-      const vals = rows.map((r, i) => [m.v(obj(cols, r)), i]).filter(([v]) => v != null).sort((a, b) => m.best * (a[0] - b[0]));
-      if (!vals.length) continue;
-      const cut = vals[Math.min(n, vals.length) - 1][0];           // fewer than n rows may qualify (e.g. 3P% needs 15 attempts)
-      for (const [v, i] of vals) if (m.best * (v - cut) <= 0) assert.ok(keep.has(i), k + ' row ' + i);
+    const n = 5, keep = new Set(topUnion(rows, cols, metrics, n)), want = new Set();
+    for (const m of Object.values(metrics)) for (const dir of [-1, 1]) firstN(rows, cols, m, dir, n).forEach(i => want.add(i));
+    assert.deepEqual([...keep].sort((a, b) => a - b), [...want].sort((a, b) => a - b));
+    if (cols === PCOLS) assert.ok(keep.size < rows.length);         // (a 5-game sample keeps every team row)
+  }
+  assert.equal(outputs(S)['season-best.json'].format, 2);
+});
+
+test('real season data: the stored rows give the page the same first 50 as the full data, for every column and direction', () => {
+  const full = JSON.parse(readFileSync(new URL('../data/season-games.json', import.meta.url), 'utf8'));
+  const best = JSON.parse(readFileSync(new URL('../data/season-best.json', import.meta.url), 'utf8'));
+  assert.equal(best.format, 2, 'season-best.json is in the both-ends format (the nightly build regenerates it)');
+  const keyOf = (d, r, kind) => (kind === 'p' ? d.players[r[1]][0] + '|' : '') + d.games[r[0]][0] + '|' + r.slice(kind === 'p' ? 2 : 1).join(',');
+  for (const [kind, rowsKey, cols, metrics] of [['p', 'rows', PCOLS, PMETRICS], ['t', 'trows', TCOLS, TMETRICS]]) {
+    assert.ok(best[rowsKey].length < full[rowsKey].length + 1);
+    for (const [name, m] of Object.entries(metrics)) for (const dir of [-1, 1]) {
+      const a = firstN(full[rowsKey], cols, m, dir, 50).map(i => keyOf(full, full[rowsKey][i], kind));
+      const b = firstN(best[rowsKey], cols, m, dir, 50).map(i => keyOf(best, best[rowsKey][i], kind));
+      assert.deepEqual(b, a, kind + ' ' + name + (dir < 0 ? ' highest' : ' lowest') + ' first');
     }
   }
 });
@@ -133,12 +150,18 @@ test('season tab: best player games from the small file; filtering loads every g
   await clickHead(app, 'PTS');
   const pts = tableCol(app, 'PTS').map(Number);
   assert.ok(isSorted(pts, -1));
-  await clickHead(app, 'PTS');                                             // best games: only the exact (best-first) direction
+  assert.match(app.$('#seasonStatus').textContent, /Highest 50 of all player games by PTS \(best\)$/);
+  await clickHead(app, 'PTS', 'ascending');                                // the other end: the 50 lowest, exact too
+  const low = tableCol(app, 'PTS').map(Number);
+  assert.ok(isSorted(low, 1) && low.length === 50 && low[0] <= pts.at(-1));
+  assert.match(app.$('#seasonStatus').textContent, /Lowest 50 of all player games by PTS \(worst\)$/);
+  assert.equal(app.window.location.hash, '#v=season&s=pg&sort=pts&dir=asc');
+  await clickHead(app, 'PTS', 'descending');
   assert.deepEqual(tableCol(app, 'PTS').map(Number), pts);
   app.$('#seasonTeam').value = 'DET'; app.$('#seasonTeam').dispatchEvent(new app.window.Event('change'));
   await app.settle(() => app.calls.some(c => c.key === 'data:season-games.json') && app.$$('#seasonTable tbody tr').length > 0
     && tableCol(app, 'Game').every(g => g.startsWith('DET')));
-  assert.match(app.$('#seasonStatus').textContent, /of \d+ player games/);
+  assert.match(app.$('#seasonStatus').textContent, /games by PTS/);
   assert.equal(app.$('#seasonFind').hidden, false);
   // a row opens its game on its own day; Back returns to the table
   app.$$('#seasonTable tbody tr')[0].children[2].click();
@@ -207,9 +230,49 @@ test('season URL: sort, direction, team, search and "all players" are written an
   assert.equal(shared.$('#seasonTable th[aria-sort]').textContent, 'AST');
   assert.equal(shared.$('#seasonTable th[aria-sort]').getAttribute('aria-sort'), 'ascending');
   assert.ok(Array.from(shared.$$('#seasonTable tbody tr'), tr => tr.children[0].textContent).every(t => / DEN$/.test(t)));
-  // best-games tables only sort best-first: a shared "asc" for a "higher is better" column is ignored
+  // best-games tables sort both ways too: a shared "asc" is honored, and says which end it shows
   const pg = await boot({ hash: '#v=season&s=pg&sort=pts&dir=asc', routes: seasonRoutes() });
   await pg.settle(() => pg.$$('#seasonTable tbody tr').length > 0);
-  assert.equal(pg.$('#seasonTable th[aria-sort]').getAttribute('aria-sort'), 'descending');
-  assert.equal(pg.window.location.hash, '#v=season&s=pg&sort=pts');
+  assert.equal(pg.$('#seasonTable th[aria-sort]').getAttribute('aria-sort'), 'ascending');
+  assert.equal(pg.window.location.hash, '#v=season&s=pg&sort=pts&dir=asc');
+  assert.match(pg.$('#seasonStatus').textContent, /Lowest 50 of all player games by PTS \(worst\)$/);
+});
+
+test('the status line says which end of the column is showing: highest/lowest, and best/worst where that is clear', async () => {
+  // the committed season data: hundreds of team games, so the 50-row limit applies
+  const real = name => JSON.parse(readFileSync(new URL('../data/' + name, import.meta.url), 'utf8'));
+  const routes = { ...defaultRoutes(), 'data:season-best.json': real('season-best.json'), 'data:season-games.json': real('season-games.json'), 'data:season-players.json': real('season-players.json') };
+  const app = await boot({ hash: '#v=season&s=tg', routes });
+  await app.settle(() => app.$$('#seasonTable tbody tr').length === 50);
+  const text = () => app.$('#seasonStatus').textContent;
+  const say = async (head, dir) => { await clickHead(app, head, dir); return text(); };
+  assert.match(text(), /Highest 50 of all team games by \+\/- \(best\)$/);
+  assert.match(await say('+/-', 'ascending'), /Lowest 50 of all team games by \+\/- \(worst\)$/);
+  assert.match(await say('+/-', 'descending'), /Highest 50 of all team games by \+\/- \(best\)$/);
+  // a new column opens at its default end (lowest first for TO, OPP and DRtg: fewer is better); a second click flips it
+  assert.match(await say('TO', 'ascending'), /Lowest 50 of all team games by TO \(best\)$/);
+  assert.match(await say('TO', 'descending'), /Highest 50 of all team games by TO \(worst\)$/, 'turnovers: more is worse');
+  assert.match(await say('DRtg', 'ascending'), /Lowest 50 of all team games by DRtg \(best\)$/);
+  assert.match(await say('OPP', 'ascending'), /Lowest 50 of all team games by OPP \(best\)$/);
+  assert.match(await say('OPP', 'descending'), /Highest 50 of all team games by OPP \(worst\)$/);
+  assert.match(await say('Pace', 'descending'), /Highest 50 of all team games by Pace$/, 'pace is neither good nor bad');
+  assert.match(await say('Pace', 'ascending'), /Lowest 50 of all team games by Pace$/);
+  assert.equal(app.$$('#seasonTable tbody tr').length, 50);
+  // the rows really are the lowest 50: nothing below them exists in the full data
+  const pace = Array.from(app.$$('#seasonTable tbody tr'), tr => +tr.children[Array.from(app.$$('#seasonTable thead th')).findIndex(th => th.textContent === 'Pace')].textContent);
+  assert.ok(isSorted(pace, 1));
+  // a filter counts what matches: few rows, so no top/bottom claim
+  app.$('#seasonTeam').value = 'DET'; app.$('#seasonTeam').dispatchEvent(new app.window.Event('change'));
+  await app.settle(() => /^Regular season through .* · \d+ team games by Pace · lowest first$/.test(text()));
+  // player games and per-game leaders
+  const pg = await boot({ hash: '#v=season&s=pg&sort=tov', routes });
+  await pg.settle(() => pg.$$('#seasonTable tbody tr').length === 50);
+  assert.match(pg.$('#seasonStatus').textContent, /Highest 50 of all player games by TO \(worst\)$/);
+  await clickHead(pg, 'GmSc', 'descending');
+  assert.match(pg.$('#seasonStatus').textContent, /Highest 50 of all player games by GmSc \(best\)$/);
+  const avg = await boot({ hash: '#v=season', routes });
+  await avg.settle(() => avg.$$('#seasonTable tbody tr').length > 0);
+  assert.match(avg.$('#seasonStatus').textContent, /players \(qualified\) · highest PTS first$/);
+  await clickHead(avg, 'PTS', 'ascending');
+  assert.match(avg.$('#seasonStatus').textContent, /lowest PTS first$/);
 });

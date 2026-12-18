@@ -2035,8 +2035,14 @@ const SEASON_A = {
   gmsc: { best: -1, v: avgOf('gmsc') }, pm: { best: -1, v: avgOf('pm') },
 };
 const SEASON_TOP = 50;
+// For the status line: is the end being shown the good one? +1 = lower is better, 0 = neither, otherwise higher is better.
+const SEASON_LOWER_BETTER = { avg: { tov: 1, gp: 0, min: 0 }, pg: { tov: 1, min: 0 }, tg: { opp: 1, drtg: 1, tov: 1, pace: 0 } };
+function seasonEnd(tab, sort) {                         // e.g. { dir: 'Highest', verdict: ' (best)' }
+  const good = SEASON_LOWER_BETTER[tab][sort.k] ?? -1;
+  return { dir: sort.dir < 0 ? 'Highest' : 'Lowest', verdict: good === 0 ? '' : sort.dir === good ? ' (best)' : ' (worst)' };
+}
 const SEASON_TABS = {
-  avg: { file: 'season-players.json', metrics: SEASON_A, sort: 'pts', both: true },
+  avg: { file: 'season-players.json', metrics: SEASON_A, sort: 'pts' },
   pg: { file: 'season-best.json', metrics: SEASON_P, sort: 'gmsc' },
   tg: { file: 'season-best.json', metrics: SEASON_T, sort: 'mar' },
 };
@@ -2093,8 +2099,12 @@ function renderSeason(d) {
   vals.sort((a, b) => (a.v == null) - (b.v == null) || sort.dir * (a.v - b.v));
   const shown = tab === 'avg' ? vals : vals.slice(0, SEASON_TOP);
   $('#seasonTable').replaceChildren(seasonTable(tab, shown));
-  const what = tab === 'avg' ? rows.length + ' players' + (!seasonState.all && !find ? ' (qualified)' : '')
-    : 'top ' + Math.min(SEASON_TOP, rows.length) + ' of ' + (seasonFiltered() ? rows.length : 'all') + ' ' + (tab === 'pg' ? 'player' : 'team') + ' games';
+  // say which end of the column is on screen: "Highest 50 of all team games by +/- (best)", "Lowest 50 … by TO (best)"
+  const col = SEASON_COLS[tab].find(c => c[1] === sort.k)?.[0] || sort.k, end = seasonEnd(tab, sort);
+  const kind = tab === 'pg' ? 'player' : 'team';
+  const what = tab === 'avg' ? rows.length + ' players' + (!seasonState.all && !find ? ' (qualified)' : '') + ' · ' + end.dir.toLowerCase() + ' ' + col + ' first'
+    : rows.length <= SEASON_TOP ? rows.length + ' ' + kind + ' games by ' + col + ' · ' + end.dir.toLowerCase() + ' first'
+    : end.dir + ' ' + SEASON_TOP + ' of ' + (seasonFiltered() ? rows.length : 'all') + ' ' + kind + ' games by ' + col + end.verdict;
   setStatus('#seasonStatus', d.through ? 'Regular season through ' + fmtDay(d.through) + ' · ' + what : what);
 }
 
@@ -2136,9 +2146,8 @@ function seasonTable(tab, vals) {
       th.tabIndex = 0; th.dataset.k = k;
       if (sort.k === k) th.setAttribute('aria-sort', sort.dir > 0 ? 'ascending' : 'descending');
       const go = () => {
-        const best = def.metrics[k].best;
-        // best games are pre-selected per column, so only the "best" direction is exact; per-game sorts both ways
-        seasonState.sort[tab] = sort.k === k && def.both ? { k, dir: -sort.dir } : { k, dir: best };
+        // a new column starts at its default end (highest first for most); clicking it again flips to the other end
+        seasonState.sort[tab] = sort.k === k ? { k, dir: -sort.dir } : { k, dir: def.metrics[k].best };
         writeHash();
         loadSeason();
       };
@@ -2409,7 +2418,7 @@ function readViewState(q, view) {
     seasonState.find = q.get('q') || '';
     seasonState.all = q.get('all') === '1';
     const k = def.metrics[q.get('sort')] ? q.get('sort') : def.sort;
-    seasonState.sort[tab] = { k, dir: def.both && dir ? dir : def.metrics[k].best };
+    seasonState.sort[tab] = { k, dir: dir ?? def.metrics[k].best };
   }
 }
 
