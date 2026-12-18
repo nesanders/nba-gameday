@@ -24,7 +24,7 @@ test('the Shots tab draws one marker per located attempt: filled for makes, cros
   assert.equal(app.$$('#shots .sh-shot > path').length, LOCATED.length - made);
   assert.equal(app.$('#gameView').dataset.tab, 'shots');
   assert.equal(app.$('#shots svg .sh-court') !== null, true);
-  const fg = app.$$('#shots .sh-sum span').map(s => s.textContent);
+  const fg = app.$$('#shots .sh-sum span:not(.sh-key)').map(s => s.textContent);
   assert.equal(fg.length, 2);
   assert.match(fg[0], /FG \d+\/\d+ · 3P \d+\/\d+/);
   const [m, a] = fg.map(t => t.match(/FG (\d+)\/(\d+)/).slice(1).map(Number)).reduce((s, x) => [s[0] + x[0], s[1] + x[1]], [0, 0]);
@@ -64,7 +64,7 @@ test('team buttons filter the shots; the URL carries the team', async () => {
   const mine = LOCATED.filter(p => p.team.id === id).length;
   Array.from(app.$$('#shots .seg button')).find(b => b.textContent === abbr).click();
   await app.settle(() => app.$$('#shots .sh-shot').length === mine);
-  assert.equal(app.$$('#shots .sh-sum span').length, 1);
+  assert.equal(app.$$('#shots .sh-sum span:not(.sh-key)').length, 1);
   assert.match(app.window.location.hash, new RegExp('st=' + abbr));
   assert.equal(opacities(app).at(-1), 1, 'fading follows the filtered shots');
   const again = await boot({ hash: '#g=' + G + '&t=shots&st=' + abbr, routes: routes() });
