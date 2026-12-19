@@ -1361,7 +1361,8 @@ const rgbHex = rgb => '#' + rgb.map(v => Math.round(Math.max(0, Math.min(255, v)
 const lumaOf = ([r, g, b]) => (0.299 * r + 0.587 * g + 0.114 * b) / 255;
 const mixRgb = (rgb, to, k) => rgb.map((v, i) => v + (to[i] - v) * k);
 
-// Team colours tuned to be visible on the current background; if the two teams look alike, home gets a contrasting colour
+// Team colours tuned to be visible on the current background; only if the two teams are nearly the same colour (after tuning) does home get a contrasting one.
+// The threshold was 90, which swapped real pairs like UTAH/BOS (84) and CLE/DET (74) on dark backgrounds, where tuning pulls both colours toward white.
 function teamColors(away, home) {
   const dark = isDark();
   const tune = c => {
@@ -1373,7 +1374,7 @@ function teamColors(away, home) {
   };
   const a = tune(away?.color) || (dark ? [255, 110, 110] : [200, 50, 50]);
   let h = tune(home?.color) || (dark ? [110, 168, 255] : [29, 111, 224]);
-  if (Math.hypot(a[0] - h[0], a[1] - h[1], a[2] - h[2]) < 90) h = dark ? [255, 210, 77] : [224, 123, 0];
+  if (Math.hypot(a[0] - h[0], a[1] - h[1], a[2] - h[2]) < 50) h = dark ? [255, 210, 77] : [224, 123, 0];
   return { a: rgbHex(a), h: rgbHex(h) };
 }
 

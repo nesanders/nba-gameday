@@ -329,3 +329,16 @@ test('final games cached before game flow existed are fetched once more to add i
   await again.settle(() => /updated/.test(again.$('#ldStatus').textContent));
   assert.equal(again.calls.filter(c => c.key === 'summary:' + REG).length, 0);
 });
+
+test('team colours: real pairs keep their own colours on a dark background (only near-identical colours are swapped)', async () => {
+  const app = await bootReady({ dark: true });
+  const tc = app.eval('teamColors');
+  for (const [a, h] of [['#4e008e', '#008348'], ['#860038', '#1d428a'], ['#98002e', '#007ac1']]) {
+    const c = plain(tc({ color: a }, { color: h })), ref = plain(tc({ color: a }, { color: '#ff0000' }));
+    const home = plain(tc({ color: '#ffffff' }, { color: h })).h;
+    assert.equal(c.h, home, 'home keeps its own (lifted) colour next to ' + a);
+    assert.equal(c.a, ref.a);
+  }
+  const navy = plain(tc({ color: '#1d428a' }, { color: '#0c2340' }));
+  assert.notEqual(navy.a, navy.h, 'NY and IND navies are still told apart');
+});

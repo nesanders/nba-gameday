@@ -42,7 +42,7 @@ function page(all, q) {
 
 // Default hash opens the live OKC@MIA game (the page itself lands on home); pass hash: '' for home, '#v=game' for the games grid.
 // sw: { regs: [{ scope, script }], controlled, caches: [names] } fakes the service worker API; session presets sessionStorage.
-export async function boot({ hash = '#g=401910030', routes = defaultRoutes(), storage = {}, session = {}, sw = null, narrow = false } = {}) {
+export async function boot({ hash = '#g=401910030', routes = defaultRoutes(), storage = {}, session = {}, sw = null, narrow = false, dark = false } = {}) {
   const calls = [], delays = [], pageCalls = [], swLog = { unregistered: [], deleted: [] };
   let closed = false, reloads = 0;
   // jsdom cannot navigate: location.reload() reports "Not implemented: navigation"; count those as reloads
@@ -58,7 +58,7 @@ export async function boot({ hash = '#g=401910030', routes = defaultRoutes(), st
       w.setTimeout = (fn, ms, ...rest) => { if (fn?.name) delays.push({ fn: fn.name, ms }); return st(fn, ms, ...rest); };   // named polling functions only
       for (const [k, v] of Object.entries(storage)) w.localStorage.setItem(k, JSON.stringify(v));
       for (const [k, v] of Object.entries(session)) w.sessionStorage.setItem(k, v);
-      if (narrow) w.matchMedia = q => ({ matches: /max-width/.test(q), media: q, addEventListener() {} });    // a phone-sized screen
+      if (narrow || dark) w.matchMedia = q => ({ matches: (narrow && /max-width/.test(q)) || (dark && /prefers-color-scheme: ?dark/.test(q)), media: q, addEventListener() {} });    // narrow: a phone-sized screen; dark: dark mode
       if (sw) {
         Object.defineProperty(w.navigator, 'serviceWorker', { configurable: true, value: {
           controller: sw.controlled ? { state: 'activated' } : null,
