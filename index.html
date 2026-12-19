@@ -233,6 +233,8 @@ th{font-weight:600;color:var(--muted);background:var(--card);cursor:help}
 /* game flow */
 .fl-legend{display:flex;gap:1rem;flex-wrap:wrap;align-items:center;margin:.1rem 0 0;font-size:14px}
 .fl-legend .sw{display:inline-block;width:1.1em;height:.3em;border-radius:2px;margin-right:.4em;vertical-align:middle}
+.fl-stat{grid-column:1/-1}
+.fl-bar{display:flex;flex-wrap:wrap;gap:.35rem .6rem;align-items:center;margin:.1rem 0 .1rem}
 .fl-readout{min-height:1.5em;font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
 .fl-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:.6rem}
 .fl-svg{width:100%;height:auto;display:block;touch-action:pan-y;user-select:none;-webkit-user-select:none}
@@ -442,6 +444,7 @@ const state = {
   gameId: null, gameState: null, statusName: '', clock: '', detail: '', sbError: false, broadcast: '',
   away: null, home: null,
   plays: [], filter: 'all', period: 'all', newest: true,
+  flowStat: 'tp', flowWin: 10,                                      // game flow stat chart: which stat, rolling window in attempts (0 = whole game)
   shotTeam: '', shotFade: true, shotView: 'full', shotQ: 'all', shotKind: 'all', shotRes: 'all', shotWho: '', shotSel: null, shotSeen: null,   // shot chart: team ('' = both), fade, court view, filters, selected shot id, ids already drawn
   box: null,
   top: store.get('nbapbp.top'),   // team abbreviation the user wants on top
@@ -1313,6 +1316,31 @@ function compactFlow(f) {
 // assists, turnovers, steals, blocks and fouls matched exactly in 103 of 112 team-games (the rest differ by one play).
 const QKEYS = ['pts', 'fgm', 'fga', 'tpm', 'tpa', 'ftm', 'fta', 'orb', 'drb', 'ast', 'tov', 'stl', 'blk', 'pf'];
 const zeroStats = () => Object.fromEntries(QKEYS.map(k => [k, 0]));
+// One play -> the stat events it carries, as [teamId, key, amount] (keys are QKEYS). Rules are the validated ones in the notes above quarterStats.
+function playEvents(p, other) {
+  const ev = [], id = p.teamId, made = p.scoring;
+  if (!p.period || !(id in other)) return ev;
+  if (made && p.value) ev.push([id, 'pts', p.value]);
+  if (p.shoot) {
+    if (p.att === 1) { ev.push([id, 'fta', 1]); if (made) ev.push([id, 'ftm', 1]); }
+    // a missed end-of-quarter heave is not a box-score attempt
+    else if ((p.att === 2 || p.att === 3) && !(p.type === 'Heave Jump Shot' && !made)) {
+      ev.push([id, 'fga', 1]); if (made) ev.push([id, 'fgm', 1]);
+      if (p.att === 3) { ev.push([id, 'tpa', 1]); if (made) ev.push([id, 'tpm', 1]); }
+    }
+    if (made && /\(.+ assists\)/.test(p.text)) ev.push([id, 'ast', 1]);
+    else if (!made && / blocks /.test(p.text)) ev.push([other[id], 'blk', 1]);          // the block belongs to the other team
+  }
+  if (!/team rebound/i.test(p.text)) {                // team rebounds are not credited to players
+    if (p.type === 'Offensive Rebound') ev.push([id, 'orb', 1]); else if (p.type === 'Defensive Rebound') ev.push([id, 'drb', 1]);
+  }
+  if (/turnover/i.test(p.text) || /turnover/i.test(p.type)) {
+    ev.push([id, 'tov', 1]);
+    if (/\(.+ steals\)/.test(p.text)) ev.push([other[id], 'stl', 1]);
+  }
+  if (/foul|charge/i.test(p.type) && !/turnover|technical/i.test(p.type)) ev.push([id, 'pf', 1]);
+  return ev;
+}
 function quarterStats(plays, aId, hId) {
   const other = { [aId]: hId, [hId]: aId }, out = { [aId]: [], [hId]: [] };
   const row = (id, q) => (out[id][q - 1] ||= zeroStats());
@@ -1320,28 +1348,42 @@ function quarterStats(plays, aId, hId) {
   for (const p of plays) {
     if (!p.period || !(p.teamId in other)) continue;
     maxP = Math.max(maxP, p.period);
-    const d = row(p.teamId, p.period), made = p.scoring;
-    if (made) d.pts += p.value;
-    if (p.shoot) {
-      if (p.att === 1) { d.fta++; if (made) d.ftm++; }
-      // a missed end-of-quarter heave is not a box-score attempt
-      else if ((p.att === 2 || p.att === 3) && !(p.type === 'Heave Jump Shot' && !made)) {
-        d.fga++; if (made) d.fgm++;
-        if (p.att === 3) { d.tpa++; if (made) d.tpm++; }
-      }
-      if (made && /\(.+ assists\)/.test(p.text)) d.ast++;
-      else if (!made && / blocks /.test(p.text)) row(other[p.teamId], p.period).blk++;     // the block belongs to the other team
-    }
-    if (!/team rebound/i.test(p.text)) {                // team rebounds are not credited to players
-      if (p.type === 'Offensive Rebound') d.orb++; else if (p.type === 'Defensive Rebound') d.drb++;
-    }
-    if (/turnover/i.test(p.text) || /turnover/i.test(p.type)) {
-      d.tov++;
-      if (/\(.+ steals\)/.test(p.text)) row(other[p.teamId], p.period).stl++;
-    }
-    if (/foul|charge/i.test(p.type) && !/turnover|technical/i.test(p.type)) d.pf++;
+    for (const [id, k, n] of playEvents(p, other)) row(id, p.period)[k] += n;
   }
   for (const id of [aId, hId]) for (let q = 1; q <= maxP; q++) row(id, q);
+  return out;
+}
+
+// ---------------------------------------------------------------- game flow: stat lines (cumulative counts, rolling percentages)
+const FLOW_STATS = [
+  { k: 'tp', label: '3P%', pct: ['tpm', 'tpa'] }, { k: 'fg', label: 'FG%', pct: ['fgm', 'fga'] }, { k: 'ft', label: 'FT%', pct: ['ftm', 'fta'] },
+  { k: 'reb', label: 'Rebounds', sum: ['orb', 'drb'] }, { k: 'ast', label: 'Assists', sum: ['ast'] }, { k: 'stl', label: 'Steals', sum: ['stl'] },
+  { k: 'blk', label: 'Blocks', sum: ['blk'] }, { k: 'tov', label: 'Turnovers', sum: ['tov'] }, { k: 'pf', label: 'Fouls', sum: ['pf'] },
+  { k: 'tpm', label: '3-pointers made', sum: ['tpm'] },
+];
+const FLOW_WINS = [[5, 'Last 5'], [10, 'Last 10'], [20, 'Last 20'], [0, 'Game']];   // attempts in the rolling window; 0 = everything so far
+// Per team, the points of one stat line: [{ t, v }] in game seconds. Counts are cumulative from 0; percentages are over the last `win` attempts
+// (0 = whole game so far) and start at the third attempt, because 1/1 = 100% says nothing.
+function statSeries(plays, aId, hId, st, win) {
+  const other = { [aId]: hId, [hId]: aId }, out = { [aId]: st.pct ? [] : [{ t: 0, v: 0 }], [hId]: st.pct ? [] : [{ t: 0, v: 0 }] };
+  const tries = { [aId]: [], [hId]: [] }, total = { [aId]: 0, [hId]: 0 };
+  for (const p of plays) {
+    const ev = playEvents(p, other);
+    if (!ev.length) continue;
+    const t = elapsedAt(p.period, p.clock);
+    for (const id of [aId, hId]) {
+      const mine = ev.filter(e => e[0] === id), o = out[id], at = Math.max(t, o.at(-1)?.t || 0);
+      if (st.pct) {
+        if (!mine.some(e => e[1] === st.pct[1])) continue;
+        tries[id].push(mine.some(e => e[1] === st.pct[0]) ? 1 : 0);
+        const w = win ? tries[id].slice(-win) : tries[id];
+        if (tries[id].length >= 3) o.push({ t: at, v: 100 * w.reduce((x, y) => x + y, 0) / w.length });
+      } else {
+        const n = mine.filter(e => st.sum.includes(e[1])).reduce((x, e) => x + e[2], 0);
+        if (n) { total[id] += n; o.push({ t: at, v: total[id] }); }
+      }
+    }
+  }
   return out;
 }
 const sumStats = arr => Object.fromEntries(QKEYS.map(k => [k, arr.reduce((s, d) => s + (d?.[k] || 0), 0)]));
@@ -1453,8 +1495,64 @@ function marginChart(f, c, away, home) {
 }
 
 // pointer / touch readout: the score and margin at any moment, a cursor drawn on both charts
+// One stat for both teams over game time: stepped cumulative lines for counts, straight rolling-average lines for percentages
+function statChart(f, series, st, c, away, home) {
+  const H = 150, Y0 = 10, Y1 = 126, pct = !!st.pct;
+  const top = Math.max(0, ...[away.id, home.id].flatMap(id => series[id].map(p => p.v)));
+  const ymax = pct ? 100 : Math.max(5, Math.ceil(top / 5) * 5), step = pct ? 25 : [1, 2, 5, 10, 20].find(v => ymax / v <= 5);
+  const sx = t => timeX(t, f.T), sy = v => Y1 - (Y1 - Y0) * v / ymax;
+  const svg = svgEl('svg', { viewBox: '0 0 ' + CW + ' ' + H, class: 'fl-svg', 'data-stat': st.k, role: 'img', 'aria-label': st.label + ' by game time' });
+  const ticks = [];
+  for (let v = 0; v <= ymax; v += step) ticks.push({ v, label: pct ? v + '%' : String(v) });
+  svg.append(chartAxes(f, H, ticks, sy));
+  for (const [id, color] of [[away.id, c.a], [home.id, c.h]]) {
+    const pts = series[id];
+    if (!pts.length) continue;
+    if (!pct) svg.append(svgEl('path', { d: stepD(pts, p => p.v, sx, sy, f.tEnd), fill: 'none', stroke: color, 'stroke-width': 2.4, 'stroke-linejoin': 'round' }));
+    else svg.append(svgEl('path', { d: pts.map((p, i) => (i ? 'L' : 'M') + n1(sx(p.t)) + ',' + n1(sy(p.v))).join(' '), fill: 'none', stroke: color, 'stroke-width': 2.2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }),
+      svgEl('circle', { cx: n1(sx(pts.at(-1).t)), cy: n1(sy(pts.at(-1).v)), r: 3, fill: color }));
+  }
+  svg.append(quarterLines(f, Y0, Y1), hoverLayer(Y0, Y1));
+  return svg;
+}
+function statPanel(f, away, home, c) {
+  const st = FLOW_STATS.find(x => x.k === state.flowStat) || FLOW_STATS[0], win = state.flowWin;
+  const series = statSeries(state.plays, away.id, home.id, st, win);
+  const box = el('div', 'fl-stat'), bar = el('div', 'fl-bar'), sel = el('select');
+  sel.setAttribute('aria-label', 'Stat');
+  for (const x of FLOW_STATS) sel.append(new Option(x.label, x.k));
+  sel.value = st.k;
+  sel.onchange = () => { state.flowStat = sel.value; renderFlow(); writeHash(); };
+  bar.append(sel);
+  if (st.pct) {
+    const seg = el('span', 'seg');
+    for (const [n, label] of FLOW_WINS) {
+      const b = el('button', null, label);
+      b.title = n ? 'Percentage over the last ' + n + ' attempts' : 'Percentage over the whole game so far';
+      b.setAttribute('aria-pressed', String(win === n));
+      b.onclick = () => { state.flowWin = n; renderFlow(); writeHash(); };
+      seg.append(b);
+    }
+    bar.append(seg);
+  }
+  const readout = el('div', 'fl-readout fl-sreadout'), svg = statChart(f, series, st, c, away, home);
+  const val = (id, t) => { const p = series[id].filter(x => x.t <= t).at(-1); return p ? (st.pct ? Math.round(p.v) + '%' : String(p.v)) : '–'; };
+  const show = x => {
+    const r = svg.getBoundingClientRect();
+    if (!r.width) return;
+    const t = Math.min(Math.min(1, Math.max(0, ((x - r.left) / r.width * CW - CX0) / (CX1 - CX0))) * f.T, f.tEnd), cx = n1(timeX(t, f.T));
+    const cur = svg.querySelector('.fl-cursor');
+    cur.setAttribute('x1', cx); cur.setAttribute('x2', cx); cur.setAttribute('visibility', 'visible');
+    readout.textContent = timeLabel(t) + ' · ' + away.abbr + ' ' + val(away.id, t) + ' · ' + home.abbr + ' ' + val(home.id, t);
+  };
+  svg.addEventListener('pointermove', e => show(e.clientX));
+  svg.addEventListener('pointerdown', e => show(e.clientX));
+  svg.addEventListener('pointerleave', e => { if (e.pointerType && e.pointerType !== 'mouse') return; svg.querySelector('.fl-cursor').setAttribute('visibility', 'hidden'); readout.textContent = ''; });
+  box.append(bar, readout, svg);
+  return box;
+}
 function attachHover(root, f, away, home) {
-  const readout = root.querySelector('.fl-readout'), svgs = [...root.querySelectorAll('svg.fl-svg')];
+  const readout = root.querySelector('.fl-readout'), svgs = [...root.querySelectorAll('svg.fl-svg:not([data-stat])')];
   const at = t => {
     let lo = 0, hi = f.pts.length - 1;
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (f.pts[mid].t <= t) lo = mid; else hi = mid - 1; }
@@ -1565,7 +1663,7 @@ function renderFlow() {
   }
   const f = flowOf(state.plays, away.id, home.id), qs = quarterStats(state.plays, away.id, home.id), c = teamColors(away, home);
   const charts = el('div', 'fl-charts');
-  charts.append(scoreChart(f, c, away, home), marginChart(f, c, away, home));
+  charts.append(scoreChart(f, c, away, home), marginChart(f, c, away, home), statPanel(f, away, home, c));
   const root = el('div', 'fl-root');
   root.append(flowLegend(f, away, home, c), el('div', 'fl-readout'), charts, flowFacts(f, away, home, state.gameState === 'post'), quarterTables(qs, away, home, c));
   pane.replaceChildren(root);
@@ -2569,6 +2667,8 @@ function writeViewState(q) {
     if (state.period !== 'all') q.set('pq', state.period);
     if (!state.newest) q.set('po', 'old');
     if (state.shotTeam) q.set('st', state.shotTeam);
+    if (state.flowStat !== 'tp') q.set('fs', state.flowStat);
+    if (state.flowWin !== 10) q.set('fw', state.flowWin || 'all');
     if (!state.shotFade) q.set('sf', '0');
     if (state.shotView !== shotViewDefault()) q.set('sv', state.shotView);
     if (state.shotQ !== 'all') q.set('sq', state.shotQ);
@@ -2600,6 +2700,9 @@ function readViewState(q, view) {
     state.period = /^\d{1,2}$/.test(q.get('pq') || '') ? q.get('pq') : 'all';
     state.newest = q.get('po') !== 'old';
     state.shotTeam = /^[A-Z]{2,4}$/.test(q.get('st') || '') ? q.get('st') : '';
+    state.flowStat = FLOW_STATS.some(x => x.k === q.get('fs')) ? q.get('fs') : 'tp';
+    state.flowWin = q.get('fw') === 'all' ? 0 : [5, 10, 20].includes(+q.get('fw')) ? +q.get('fw') : 10;
+    if (state.plays.length) renderFlow();
     state.shotFade = q.get('sf') !== '0';
     state.shotView = ['full', 'half'].includes(q.get('sv')) ? q.get('sv') : shotViewDefault();
     state.shotQ = /^\d{1,2}$/.test(q.get('sq') || '') ? q.get('sq') : 'all';

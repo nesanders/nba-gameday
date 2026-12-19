@@ -167,8 +167,8 @@ test('Flow tab: legend, two charts, facts and quarter tables from the plays alre
   assert.equal(app.$('#gameView').dataset.tab, 'flow');
   assert.equal(app.$('#tabs button[data-tab=flow]').getAttribute('aria-pressed'), 'true');
   assert.deepEqual(app.$$('#flow .fl-legend span').map(x => x.textContent), ['DET 97', 'ATL 107']);
-  assert.equal(app.$$('#flow svg.fl-svg').length, 2);
-  assert.equal(app.$$('#flow svg.fl-svg path[stroke]').length >= 2, true);
+  assert.equal(app.$$('#flow svg.fl-svg:not([data-stat])').length, 2);
+  assert.equal(app.$$('#flow svg.fl-svg:not([data-stat]) path[stroke]').length >= 2, true);
   assert.deepEqual(app.$$('#flow .fact .k').map(x => x.textContent), ['Lead changes', 'Largest lead', 'Longest run', 'Time in lead', 'End of quarter', 'Comeback']);
   assert.match(app.$$('#flow .fact .v')[0].textContent, /^6 · tied 5 times$/);
   assert.match(app.$$('#flow .fact .v')[5].textContent, /^ATL won after trailing by 13$/);
@@ -187,7 +187,7 @@ test('Flow tab on an overtime game: an OT column and axis, and the comeback fact
   const app = await boot({ hash: '#g=' + OT + '&t=flow', routes: routesFor(OT) });
   await app.settle(() => app.$$('#flow .qt').length === 2);
   assert.deepEqual(Array.from(app.$$('#flow .qt')[0].querySelectorAll('th'), th => th.textContent), ['NO', 'Q1', 'Q2', 'Q3', 'Q4', 'OT', 'Tot']);
-  assert.ok(app.$$('#flow svg.fl-svg text').some(t => t.textContent === 'OT'));
+  assert.ok(app.$$('#flow svg.fl-svg:not([data-stat]) text').some(t => t.textContent === 'OT'));
   assert.match(app.$$('#flow .fact .v').at(-1).textContent, /DEN won after trailing by 23/);
   const eoq = app.$$('#flow .fact').find(x => x.querySelector('.k').textContent === 'End of quarter');
   assert.match(eoq.textContent, /Q4 tied · OT DEN \+6$/);
@@ -198,7 +198,7 @@ test('both charts have a vertical line at every quarter boundary, drawn over the
   const X0 = 34, W = 438, at = frac => Math.round((X0 + W * frac) * 10) / 10;
   // regulation: the ends of Q1, Q2, Q3 and Q4 (the right edge)
   const reg = await boot({ hash: '#g=' + REG + '&t=flow', routes: routesFor(REG) });
-  await reg.settle(() => reg.$$('#flow svg.fl-svg').length === 2);
+  await reg.settle(() => reg.$$('#flow svg.fl-svg').length === 3);
   for (const svg of reg.$$('#flow svg.fl-svg')) {
     assert.deepEqual(lines(svg), [at(0.25), at(0.5), at(0.75), at(1)]);
     for (const l of svg.querySelectorAll('line.fl-qline')) assert.equal(l.getAttribute('x1'), l.getAttribute('x2'), 'vertical');
@@ -213,28 +213,28 @@ test('both charts have a vertical line at every quarter boundary, drawn over the
   assert.deepEqual(span(margin), [8, 108]);
   // overtime: Q1..Q4 ends, but not the end of the extra period (that is the plot's edge); the axis is 3180 s long
   const ot = await boot({ hash: '#g=' + OT + '&t=flow', routes: routesFor(OT) });
-  await ot.settle(() => ot.$$('#flow svg.fl-svg').length === 2);
+  await ot.settle(() => ot.$$('#flow svg.fl-svg').length === 3);
   for (const svg of ot.$$('#flow svg.fl-svg')) assert.deepEqual(lines(svg), [0.25, 0.5, 0.75, 1].map(f => at(f * 2880 / 3180)));
   // a game in progress still shows all four quarters
   const live = await boot({ hash: '#g=401910030&t=flow' });
-  await live.settle(() => live.$$('#flow svg.fl-svg').length === 2);
+  await live.settle(() => live.$$('#flow svg.fl-svg').length === 3);
   for (const svg of live.$$('#flow svg.fl-svg')) assert.equal(lines(svg).length, 4);
 });
 
 test('hovering or touching a chart shows the score at that moment and a cursor on both charts', async () => {
   const app = await boot({ hash: '#g=' + REG + '&t=flow', routes: routesFor(REG) });
-  await app.settle(() => app.$$('#flow svg.fl-svg').length === 2);
-  const svgs = app.$$('#flow svg.fl-svg');
+  await app.settle(() => app.$$('#flow svg.fl-svg:not([data-stat])').length === 2);
+  const svgs = app.$$('#flow svg.fl-svg:not([data-stat])');
   svgs.forEach(s => (s.getBoundingClientRect = () => ({ left: 0, width: 480, top: 0, height: 190 })));
   const move = (x, type = 'pointermove') => svgs[0].dispatchEvent(new app.window.MouseEvent(type, { clientX: x, bubbles: true }));
   move(34 + 438 * 0.5);                                              // halfway through the game: end of Q2
   const readout = app.$('#flow .fl-readout').textContent;
   assert.equal(readout, 'Q2 0:00 · DET 52–51 ATL · DET +1');          // the end-of-Q2 score, as in the facts
-  assert.deepEqual(app.$$('#flow .fl-cursor').map(c => c.getAttribute('visibility')), ['visible', 'visible']);
+  assert.deepEqual(app.$$('#flow svg.fl-svg:not([data-stat]) .fl-cursor').map(c => c.getAttribute('visibility')), ['visible', 'visible']);
   assert.equal(app.$$('#flow .fl-cursor')[0].getAttribute('x1'), app.$$('#flow .fl-cursor')[1].getAttribute('x1'));
   move(0, 'pointerleave');
   assert.equal(app.$('#flow .fl-readout').textContent, '');
-  assert.deepEqual(app.$$('#flow .fl-cursor').map(c => c.getAttribute('visibility')), ['hidden', 'hidden']);
+  assert.deepEqual(app.$$('#flow svg.fl-svg:not([data-stat]) .fl-cursor').map(c => c.getAttribute('visibility')), ['hidden', 'hidden']);
 });
 
 test('tabs: Game flow is a third tab; it is saved in the URL and restored', async () => {
@@ -273,9 +273,9 @@ test('live game: the flow follows lightweight updates (scores are sums of scorin
   assert.ok(legend().some((v, i) => v > before[i]), 'the score moved with the new plays');
   const totalPts = app.$$('#flow .qt').map(tb => +Array.from(Array.from(tb.querySelectorAll('tbody tr')).find(r => r.children[0].textContent === 'PTS').children).at(-1).textContent);
   assert.deepEqual(totalPts, legend());
-  const labels = Array.from(app.$$('#flow svg.fl-svg')[0].querySelectorAll('text'), t => t.textContent).filter(t => /^Q\d$/.test(t));
+  const labels = Array.from(app.$$('#flow svg.fl-svg:not([data-stat])')[0].querySelectorAll('text'), t => t.textContent).filter(t => /^Q\d$/.test(t));
   assert.deepEqual(labels, ['Q1', 'Q2', 'Q3', 'Q4'], 'the whole game is on the axis');
-  const x = app.$('#flow svg.fl-svg path[stroke]').getAttribute('d');
+  const x = app.$('#flow svg.fl-svg:not([data-stat]) path[stroke]').getAttribute('d');
   assert.match(x, /^M[\d.]+,[\d.]+( H[\d.]+ V[\d.]+)+ H[\d.]+$/, 'a stepped line');
 });
 
@@ -341,4 +341,69 @@ test('team colours: real pairs keep their own colours on a dark background (only
   }
   const navy = plain(tc({ color: '#1d428a' }, { color: '#0c2340' }));
   assert.notEqual(navy.a, navy.h, 'NY and IND navies are still told apart');
+});
+
+// ---- stat lines: cumulative counts and rolling percentages ---------------------------------------------------------
+test('stat lines: the rolling 3P% and cumulative steals match an independent count of the raw plays', async () => {
+  const app = await bootReady({ routes: routesFor(REG) });
+  const raw = fixture('summary-' + REG).plays;
+  const ids = [...new Set(raw.filter(p => p.team).map(p => p.team.id))];
+  const a = ids[0], h = ids[1];
+  const plays = raw.map(p => ({ id: p.id, text: p.text, type: p.type.text, period: p.period.number, clock: p.clock.displayValue, teamId: p.team?.id ?? null,
+    scoring: !!p.scoringPlay, value: p.scoreValue || 0, shoot: !!p.shootingPlay, att: p.pointsAttempted || 0 }));
+  const run = (stat, win) => plain(app.eval('statSeries')(plays, a, h, app.eval('FLOW_STATS').find(s => s.k === stat), win));
+  for (const team of [a, h]) {
+    const tries = raw.filter(p => p.team?.id === team && p.shootingPlay && p.pointsAttempted === 3 && !(p.type.text === 'Heave Jump Shot' && !p.scoringPlay)).map(p => +!!p.scoringPlay);
+    const last10 = tries.slice(-10), want = 100 * last10.reduce((x, y) => x + y, 0) / last10.length;
+    const s = run('tp', 10)[team];
+    assert.equal(s.length, tries.length - 2, 'a point from the third attempt on');
+    assert.ok(Math.abs(s.at(-1).v - want) < 1e-9);
+    assert.ok(Math.abs(run('tp', 0)[team].at(-1).v - 100 * tries.reduce((x, y) => x + y, 0) / tries.length) < 1e-9, 'the whole-game window is the game 3P%');
+    assert.ok(s.every((p, i) => i === 0 || p.t >= s[i - 1].t), 'time never goes backwards');
+  }
+  const qs = plain(app.eval('quarterStats')(plays, a, h));
+  for (const team of [a, h]) {
+    const total = k => qs[team].reduce((x, q) => x + q[k], 0);
+    assert.equal(run('stl', 0)[team].at(-1).v, total('stl'));
+    assert.equal(run('reb', 0)[team].at(-1).v, total('orb') + total('drb'));
+    assert.equal(run('stl', 0)[team][0].v, 0, 'counts start at zero');
+  }
+});
+
+test('stat chart: 3P% rolling 10 by default; the stat and window are chosen on the chart and kept in the URL', async () => {
+  const app = await boot({ hash: '#g=' + REG + '&t=flow', routes: routesFor(REG) });
+  await app.settle(() => app.$$('#flow svg[data-stat]').length === 1);
+  assert.equal(app.$('#flow svg[data-stat]').dataset.stat, 'tp');
+  assert.equal(app.$('#flow select[aria-label="Stat"]').value, 'tp');
+  assert.deepEqual(app.$$('#flow .fl-stat .seg button').map(b => b.textContent), ['Last 5', 'Last 10', 'Last 20', 'Game']);
+  assert.equal(app.$('#flow .fl-stat .seg button[aria-pressed=true]').textContent, 'Last 10');
+  assert.doesNotMatch(app.window.location.hash, /fs=|fw=/);
+  app.$$('#flow .fl-stat .seg button')[3].click();
+  await app.settle(() => /fw=all/.test(app.window.location.hash));
+  assert.equal(app.$('#flow .fl-stat .seg button[aria-pressed=true]').textContent, 'Game');
+  const sel = app.$('#flow select[aria-label="Stat"]');
+  sel.value = 'stl'; sel.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  await app.settle(() => app.$('#flow svg[data-stat]').dataset.stat === 'stl');
+  assert.match(app.window.location.hash, /fs=stl/);
+  assert.equal(app.$$('#flow .fl-stat .seg button').length, 0, 'counts have no window');
+  assert.equal(app.$$('#flow svg[data-stat] path[stroke]').length >= 2, true);
+  const again = await boot({ hash: '#g=' + REG + '&t=flow&fs=ft&fw=5', routes: routesFor(REG) });
+  await again.settle(() => again.$$('#flow svg[data-stat]').length === 1);
+  assert.equal(again.$('#flow select[aria-label="Stat"]').value, 'ft');
+  assert.equal(again.$('#flow .fl-stat .seg button[aria-pressed=true]').textContent, 'Last 5');
+});
+
+test('stat chart: hovering reads both teams at that moment and does not disturb the score readout', async () => {
+  const app = await boot({ hash: '#g=' + REG + '&t=flow&fs=ast', routes: routesFor(REG) });
+  await app.settle(() => app.$$('#flow svg[data-stat]').length === 1);
+  const svg = app.$('#flow svg[data-stat]');
+  svg.getBoundingClientRect = () => ({ left: 0, width: 480, top: 0, height: 150 });
+  svg.dispatchEvent(new app.window.MouseEvent('pointermove', { clientX: 34 + 438, bubbles: true }));      // the end of the game
+  const t = app.$('#flow .fl-sreadout').textContent;
+  assert.match(t, /^Q4 0:00 · \w+ \d+ · \w+ \d+$/);
+  const qs = app.eval('quarterStats')(app.eval('state.plays'), app.eval('state.away.id'), app.eval('state.home.id'));
+  const ast = id => qs[id].reduce((x, q) => x + q.ast, 0);
+  assert.ok(t.includes(app.eval('state.away.abbr') + ' ' + ast(app.eval('state.away.id'))));
+  assert.equal(app.$('#flow > .fl-root > .fl-readout').textContent, '');
+  assert.equal(svg.querySelector('.fl-cursor').getAttribute('visibility'), 'visible');
 });
