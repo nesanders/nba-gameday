@@ -14,7 +14,7 @@ export const fixture = name => JSON.parse(readFileSync(join(ROOT, 'test', 'fixtu
 
 // Default routes: scoreboard + every summary fixture by event id. Override per test with `routes`.
 export function defaultRoutes() {
-  const r = { scoreboard: 'scoreboard' };
+  const r = { scoreboard: 'scoreboard', standings: 'standings', 'standings:3': 'standings-div' };
   for (const id of ['401910029', '401910030', '401910031', '401910032', '401910033', '401910034']) r['summary:' + id] = 'summary-' + id;
   return r;
 }
@@ -29,6 +29,7 @@ const routeKey = url => {
   if (u.hostname === 'nsanders.me' && u.pathname.includes('/data/')) return 'data:' + u.pathname.split('/data/')[1];
   const core = u.pathname.match(/\/events\/(\d+)\/competitions\/\d+\/(plays|status)$/);
   if (core) return 'core:' + core[2] + ':' + core[1];
+  if (u.pathname.endsWith('/standings')) return 'standings' + (u.searchParams.get('level') ? ':' + u.searchParams.get('level') : '');
   if (u.pathname.endsWith('/scoreboard')) return 'scoreboard' + (u.searchParams.get('dates') ? ':' + u.searchParams.get('dates') : '');
   if (u.pathname.endsWith('/summary')) return 'summary:' + u.searchParams.get('event');
   return url;
