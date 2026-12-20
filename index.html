@@ -264,6 +264,15 @@ table.qt{width:100%;table-layout:fixed}                 /* equal quarter columns
 #seasonView .controls{gap:.4rem}
 #seasonView input[type=search]{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:.2rem .5rem;width:9em}
 #seasonView .ck{display:inline-flex;align-items:center;gap:.25rem;font-size:13px}
+.sd{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:.9rem;align-items:start}
+.sd h2{font-size:13px;font-weight:600;margin:.1rem 0 .3rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.sd .grp+.grp{margin-top:.7rem}
+.st.sdt thead th{cursor:default}
+.st.sdt tbody tr:hover td{background:none}
+.st.sdt tbody tr.fol:hover td{background:var(--fol)}
+.st.sdt tr.cut6 td{border-bottom:2px solid var(--muted)}
+.st.sdt tr.cut10 td{border-bottom:1px dashed var(--muted)}
+.st.sdt td.l b{font-weight:700}
 .stw{overflow-x:auto;border:1px solid var(--line);border-radius:8px;scrollbar-width:thin}
 table.st{min-width:100%}
 .st th,.st td{padding:.2rem .4rem}
@@ -302,6 +311,7 @@ footer{font-size:11px;color:var(--muted);text-align:center;padding:.5rem 0 1.5re
         <button id="navGame" aria-pressed="true">Games</button>
         <button id="navLeaders" aria-pressed="false"><span class="lg">Top performers</span><span class="sm">Leaders</span></button>
         <button id="navSeason" aria-pressed="false">Season</button>
+        <button id="navStand" aria-pressed="false"><span class="lg">Standings</span><span class="sm">Table</span></button>
       </span>
       <span class="sp"></span>
       <span class="datenav">
@@ -391,6 +401,18 @@ footer{font-size:11px;color:var(--muted);text-align:center;padding:.5rem 0 1.5re
     <div id="seasonTable"></div>
   </section>
 
+  <!-- ===== standings view ===== -->
+  <section id="standView" hidden>
+    <div class="controls">
+      <span class="seg" id="standMode" role="tablist">
+        <button data-m="conf" aria-pressed="true">Conference</button>
+        <button data-m="div" aria-pressed="false">Division</button>
+      </span>
+    </div>
+    <p class="status" id="standStatus"></p>
+    <div id="standTable"></div>
+  </section>
+
   <!-- ===== top performers view ===== -->
   <section id="leadersView" hidden>
     <p class="status" id="ldStatus"></p>
@@ -464,7 +486,7 @@ let sections = new Map(), periodCount = 0, filterKey = '';
 
 // ---------------------------------------------------------------- fetching
 // Typical compressed response sizes in bytes (measured Nov 2026); replaced by a running average of what we see.
-const SIZE = { summary: 34000, plays: 2300, status: 300, scoreboard: 13000, ...(store.get('nbapbp.sizes') || {}) };
+const SIZE = { summary: 34000, plays: 2300, status: 300, scoreboard: 13000, standings: 11000, ...(store.get('nbapbp.sizes') || {}) };
 const usage = { bytes: 0, requests: 0, total: store.get('nbapbp.usage') || { since: Date.now(), bytes: 0 } };
 
 async function getJSON(url, kind, opts = {}) {
@@ -947,9 +969,10 @@ function renderGameList() {
 // game view shows either the card grid or one game; the header strip only appears inside a game
 function syncMode() {
   $('#gameView').dataset.mode = state.gameId ? 'game' : 'list';
-  $('#games').hidden = state.view === 'home' || state.view === 'season' || (state.view === 'game' && !state.gameId);
-  ['#prev', '#day', '#next'].forEach(x => ($(x).hidden = state.view === 'season'));   // season stats have no date
-  if (state.view === 'season') $('#today').hidden = true; else renderDay();
+  $('#games').hidden = state.view === 'home' || state.view === 'season' || state.view === 'standings' || (state.view === 'game' && !state.gameId);
+  const undated = state.view === 'season' || state.view === 'standings';
+  ['#prev', '#day', '#next'].forEach(x => ($(x).hidden = undated));   // season stats and standings have no date
+  if (undated) $('#today').hidden = true; else renderDay();
   measureHeader();
 }
 // user navigation to a game: a new history entry, so the browser Back button returns to where they were
@@ -2580,7 +2603,7 @@ function renderUsage() {
   const nLive = state.games.filter(g => g.state === 'in').length;
   const watching = state.view === 'game' && state.gameState === 'in';
   const now = document.hidden ? 0 : listing() ? perMinute('leaders', nLive) : perMinute(watching ? 'game' : 'scores', nLive);
-  const nowWhat = state.view === 'season' ? 'Season stats (loaded once, no refresh)' : listing() ? ({ home: 'Home page', leaders: 'Top performers', game: 'All games' })[state.view] + ' with ' + nLive + ' live game' + (nLive === 1 ? '' : 's')
+  const nowWhat = state.view === 'season' ? 'Season stats (loaded once, no refresh)' : state.view === 'standings' ? 'Standings (loaded when opened, no refresh)' : listing() ? ({ home: 'Home page', leaders: 'Top performers', game: 'All games' })[state.view] + ' with ' + nLive + ' live game' + (nLive === 1 ? '' : 's')
     : watching ? 'Watching ' + (state.away?.abbr || '') + '–' + (state.home?.abbr || '') + ' live'
     : nLive ? 'Scores only (' + nLive + ' live game' + (nLive === 1 ? '' : 's') + ')' : 'No live games: nothing to refresh';
   const tbl = el('table'), th = el('tr');
@@ -2615,9 +2638,80 @@ $('#gear').onclick = () => {
   measureHeader();
 };
 
+// ---------------------------------------------------------------- standings
+// One request when the page opens (conference tables ~10 KB; the division view is a second, separate request), reused for STAND_TTL, never polled:
+// standings only change when a game ends. This API lives under /apis/v2/ (not /apis/site/v2/ like the scoreboard).
+const STAND_API = 'https://site.api.espn.com/apis/v2/sports/basketball/nba/standings';
+const STAND_TTL = 5 * 60 * 1000;
+const standState = { mode: 'conf', data: {} };
+const STAND_COLS = [
+  ['W-L', 'overall', 'Wins-losses'], ['PCT', 'winPercent', 'Winning percentage'], ['GB', 'gamesBehind', 'Games behind the leader'],
+  ['L10', 'Last Ten Games', 'Record in the last ten games'], ['Strk', 'streak', 'Current streak'], ['Home', 'Home', 'Home record'], ['Road', 'Road', 'Road record'],
+  ['Conf', 'vs. Conf.', 'Record against the conference'], ['Div', 'vs. Div.', 'Record against the division'],
+  ['PS/G', 'avgPointsFor', 'Points scored per game'], ['PA/G', 'avgPointsAgainst', 'Points allowed per game'], ['Diff', 'differential', 'Average point differential'],
+];
+function syncStandControls() {
+  $('#standMode').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.m === standState.mode)));
+}
+async function loadStandings() {
+  if (state.view !== 'standings') return;
+  const mode = standState.mode, slot = standState.data[mode];
+  if (slot && Date.now() - slot.at < STAND_TTL) { renderStandings(); return; }
+  if (!slot) setStatus('#standStatus', 'Loading…');
+  try {
+    const d = await getJSON(STAND_API + (mode === 'div' ? '?level=3' : ''), 'standings');
+    standState.data[mode] = { at: Date.now(), d };
+    if (state.view === 'standings' && standState.mode === mode) renderStandings();
+  } catch (e) {
+    if (state.view === 'standings') setStatus('#standStatus', 'Standings aren’t available (' + e.message + ').', true);
+  }
+}
+const standStat = e => Object.fromEntries(e.stats.map(s => [s.name, s]));
+function standGroup(title, entries, conf) {
+  const rows = entries.map(e => ({ e, s: standStat(e) }));
+  // conference tables are in seed order; a division is ranked by wins, then win percentage
+  rows.sort(conf ? (a, b) => a.s.playoffSeed.value - b.s.playoffSeed.value : (a, b) => b.s.wins.value - a.s.wins.value || b.s.winPercent.value - a.s.winPercent.value);
+  const sec = el('div', 'grp'), wrap = el('div', 'stw'), tbl = el('table', 'st sdt'), hr = el('tr');
+  hr.append(el('th', null, 'Team'));
+  for (const [h, , title2] of STAND_COLS) { const th = el('th', null, h); th.title = title2; hr.append(th); }
+  const thead = el('thead'), tb = el('tbody');
+  thead.append(hr);
+  rows.forEach(({ e, s }, i) => {
+    const seed = conf ? s.playoffSeed.value : i + 1, abbr = e.team.abbreviation;
+    const tr = el('tr', [followed(abbr) && 'fol', conf && seed === 6 && 'cut6', conf && seed === 10 && 'cut10'].filter(Boolean).join(' ') || null);
+    const first = el('td', 'l'), rk = el('span', 'rk', String(seed));
+    if (conf) rk.title = seed <= 6 ? 'Playoff position' : seed <= 10 ? 'Play-in position' : 'Outside the play-in';
+    first.append(rk, el('b', null, abbr), el('span', 'mu', ' ' + (e.team.shortDisplayName || e.team.name || '')));
+    first.title = e.team.displayName || abbr;
+    tr.append(first);
+    // the division-level response has no `overall` record string: build it from wins and losses
+    const cell = k => (k === 'overall' && !s.overall ? s.wins.displayValue + '-' + s.losses.displayValue : s[k]?.displayValue ?? '–');
+    for (const [, k] of STAND_COLS) tr.append(el('td', k === 'overall' ? 'k' : null, cell(k)));
+    tb.append(tr);
+  });
+  tbl.append(thead, tb);
+  wrap.append(tbl);
+  sec.append(el('h2', null, title), wrap);
+  return sec;
+}
+function renderStandings() {
+  const slot = standState.data[standState.mode];
+  if (!slot) return;
+  const conf = standState.mode === 'conf', box = el('div', 'sd');
+  for (const c of slot.d.children || []) {
+    const col = el('div');
+    if (conf) col.append(standGroup(c.name, c.standings.entries, true));
+    else for (const g of c.children || []) col.append(standGroup(g.name + ' · ' + (c.abbreviation || c.name), g.standings.entries, false));
+    box.append(col);
+  }
+  $('#standTable').replaceChildren(box);
+  const season = slot.d.children?.[0]?.standings?.seasonDisplayName || slot.d.children?.[0]?.children?.[0]?.standings?.seasonDisplayName;
+  setStatus('#standStatus', (season ? season + ' regular season · ' : '') + 'updated ' + new Date(slot.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+}
+
 // ---------------------------------------------------------------- views, routing, misc
 function setStatus(sel, msg, err) { const s = $(sel); s.textContent = msg; s.classList.toggle('err', !!err); }
-const viewStatus = () => ({ game: '#status', leaders: '#ldStatus', home: '#homeStatus', season: '#seasonStatus' })[state.view];
+const viewStatus = () => ({ game: '#status', leaders: '#ldStatus', home: '#homeStatus', season: '#seasonStatus', standings: '#standStatus' })[state.view];
 
 function setView(v, load = true) {
   state.view = v;
@@ -2625,15 +2719,19 @@ function setView(v, load = true) {
   $('#leadersView').hidden = v !== 'leaders';
   $('#homeView').hidden = v !== 'home';
   $('#seasonView').hidden = v !== 'season';
+  $('#standView').hidden = v !== 'standings';
   $('#navGame').setAttribute('aria-pressed', String(v === 'game'));
   $('#navLeaders').setAttribute('aria-pressed', String(v === 'leaders'));
   $('#navSeason').setAttribute('aria-pressed', String(v === 'season'));
+  $('#navStand').setAttribute('aria-pressed', String(v === 'standings'));
+  if (v === 'standings') syncStandControls();
   if (v === 'season') syncSeasonControls();
   stop('pbp'); stop('ld');
   syncMode(); writeHash(); renderGames();
   renderListing();
   if (!load) return;
   if (v === 'season') loadSeason();
+  else if (v === 'standings') loadStandings();
   else if (listing()) loadLeaders(); else loadPBP();
 }
 
@@ -2647,7 +2745,7 @@ function setTab(t) {
 // URL: (nothing) home · #v=leaders · #v=season[&s=pg|tg] (+ view state below) · #g=<id> game (#v=game before one is chosen) · #d=YYYYMMDD date · #t=box mobile tab
 function writeHash() {
   const q = new URLSearchParams();
-  if (state.view === 'leaders' || state.view === 'season') q.set('v', state.view);
+  if (state.view === 'leaders' || state.view === 'season' || state.view === 'standings') q.set('v', state.view);
   if (state.view === 'season' && seasonState.tab !== 'avg') q.set('s', seasonState.tab);
   if (state.view === 'game' && !state.gameId) q.set('v', 'game');
   if (state.date) q.set('d', state.date);
@@ -2680,6 +2778,7 @@ function writeViewState(q) {
       if (state.sort.dir !== boxDefaultDir(state.sort.key)) q.set('dir', state.sort.dir > 0 ? 'asc' : 'desc');
     }
   }
+  if (state.view === 'standings' && standState.mode === 'div') q.set('sm', 'div');
   if (state.view === 'season') {
     const tab = seasonState.tab, def = SEASON_TABS[tab], ss = seasonState.sort[tab];
     if (seasonState.team) q.set('team', seasonState.team === '*' ? 'followed' : seasonState.team);
@@ -2718,6 +2817,8 @@ function readViewState(q, view) {
     if ([...$('#period').options].some(o => o.value === state.period)) $('#period').value = state.period;
     if (state.plays.length) renderPlays();
     if (state.box) renderBox();
+  } else if (view === 'standings') {
+    standState.mode = q.get('sm') === 'div' ? 'div' : 'conf';
   } else if (view === 'season') {
     const tab = seasonState.tab, def = SEASON_TABS[tab], t = q.get('team');
     seasonState.team = t === 'followed' ? '*' : TEAMS.includes(t) ? t : '';
@@ -2735,7 +2836,7 @@ function parseHash() {
   const q = new URLSearchParams(location.hash.slice(1));
   const g = q.get('g');
   return { date: /^\d{8}$/.test(q.get('d') || '') ? q.get('d') : null, g,
-    view: ['leaders', 'season'].includes(q.get('v')) ? q.get('v') : g || q.get('v') === 'game' ? 'game' : 'home',
+    view: ['leaders', 'season', 'standings'].includes(q.get('v')) ? q.get('v') : g || q.get('v') === 'game' ? 'game' : 'home',
     tab: ['box', 'flow', 'shots'].includes(q.get('t')) ? q.get('t') : 'plays', s: ['pg', 'tg'].includes(q.get('s')) ? q.get('s') : 'avg' };
 }
 
@@ -2745,6 +2846,7 @@ async function applyHash(initial) {
   setTab(h.tab);
   seasonState.tab = h.s;
   if (h.view === 'season') readViewState(q, 'season');
+  if (h.view === 'standings') readViewState(q, 'standings');
   if (initial || h.date !== state.date) {
     state.date = h.date;
     clearGame(h.view === 'game' ? 'Loading…' : '');
@@ -2753,6 +2855,7 @@ async function applyHash(initial) {
     setView(h.view, false);
     if (h.view === 'game' && h.g) { readViewState(q, 'game'); writeHash(); loadPBP(); }
     if (h.view === 'season') loadSeason();
+    if (h.view === 'standings') loadStandings();
     await loadScoreboard();
     if (listing()) loadLeaders();
     return;
@@ -2804,6 +2907,11 @@ $('#allLeaders').onclick = () => go('leaders');
 $('#navGame').onclick = () => { if (state.view === 'game' && !state.gameId) return; pushNav(); clearGame(); setView('game'); };
 $('#navLeaders').onclick = () => go('leaders');
 $('#navSeason').onclick = () => go('season');
+$('#navStand').onclick = () => go('standings');
+$('#standMode').querySelectorAll('button').forEach(b => (b.onclick = () => {
+  if (standState.mode === b.dataset.m) return;
+  pushNav(); standState.mode = b.dataset.m; syncStandControls(); writeHash(); loadStandings();
+}));
 $('#tabs').querySelectorAll('button').forEach(b => (b.onclick = () => setTab(b.dataset.tab)));
 $('#period').onchange = e => { state.period = e.target.value; renderPlays(); writeHash(); };
 $('#order').onclick = () => { state.newest = !state.newest; syncOrder(); renderPlays(); writeHash(); };
