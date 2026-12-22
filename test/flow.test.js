@@ -195,7 +195,7 @@ test('Flow tab on an overtime game: an OT column and axis, and the comeback fact
 
 test('both charts have a vertical line at every quarter boundary, drawn over the data', async () => {
   const lines = svg => Array.from(svg.querySelectorAll('line.fl-qline'), l => +l.getAttribute('x1'));
-  const X0 = 34, W = 438, at = frac => Math.round((X0 + W * frac) * 10) / 10;
+  const X0 = 40, W = 432, at = frac => Math.round((X0 + W * frac) * 10) / 10;
   // regulation: the ends of Q1, Q2, Q3 and Q4 (the right edge)
   const reg = await boot({ hash: '#g=' + REG + '&t=flow', routes: routesFor(REG) });
   await reg.settle(() => reg.$$('#flow svg.fl-svg').length === 3);
@@ -227,7 +227,7 @@ test('hovering or touching a chart shows the score at that moment and a cursor o
   const svgs = app.$$('#flow svg.fl-svg:not([data-stat])');
   svgs.forEach(s => (s.getBoundingClientRect = () => ({ left: 0, width: 480, top: 0, height: 190 })));
   const move = (x, type = 'pointermove') => svgs[0].dispatchEvent(new app.window.MouseEvent(type, { clientX: x, bubbles: true }));
-  move(34 + 438 * 0.5);                                              // halfway through the game: end of Q2
+  move(40 + 432 * 0.5);                                              // halfway through the game: end of Q2
   const readout = app.$('#flow .fl-readout').textContent;
   assert.equal(readout, 'Q2 0:00 · DET 52–51 ATL · DET +1');          // the end-of-Q2 score, as in the facts
   assert.deepEqual(app.$$('#flow svg.fl-svg:not([data-stat]) .fl-cursor').map(c => c.getAttribute('visibility')), ['visible', 'visible']);
@@ -398,7 +398,7 @@ test('stat chart: hovering reads both teams at that moment and does not disturb 
   await app.settle(() => app.$$('#flow svg[data-stat]').length === 1);
   const svg = app.$('#flow svg[data-stat]');
   svg.getBoundingClientRect = () => ({ left: 0, width: 480, top: 0, height: 150 });
-  svg.dispatchEvent(new app.window.MouseEvent('pointermove', { clientX: 34 + 438, bubbles: true }));      // the end of the game
+  svg.dispatchEvent(new app.window.MouseEvent('pointermove', { clientX: 40 + 432, bubbles: true }));      // the end of the game
   const t = app.$('#flow .fl-sreadout').textContent;
   assert.match(t, /^Q4 0:00 · \w+ \d+ · \w+ \d+$/);
   const qs = app.eval('quarterStats')(app.eval('state.plays'), app.eval('state.away.id'), app.eval('state.home.id'));
