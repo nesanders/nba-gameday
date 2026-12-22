@@ -94,3 +94,8 @@ Reported symptom (mobile Vivaldi): scores and plays stop updating while the stat
 
 ## Box score sorting
 Every column header (including Player, by last name) sorts both team tables together; click again to reverse. Column order starts Player, GS, GmSc. Default `state.sort` is `GS` (starter) descending with Game Score as the tie-breaker, i.e. starters first, each group by GmSc. Blank values (e.g. FG% with no attempts) always sort last. Made-attempted columns sort by makes, then attempts. The sort is not persisted: every visit starts from the default.
+
+## Design conventions
+- Tables that scroll sideways (`.tw`, `.tw0`, `.stw`) get class `more` (right edge fades) while there is more to the right; `refreshCues()` runs on scroll, resize and any DOM change under `main`. The Season table scrolls its sorted column into view.
+- Shot-chart team names are drawn above the dots (`courtLabels()`), at low opacity, so they never hide a shot.
+- The nav says "Leaders" on every width ("Standings" is "Table" on phones). A finished game hides its status line (`setStatus` hides the text `Final.`; the score header already says Final). On phones the home page orders Games, Game flow, Top performers. The plays order button reads "Newest"/"Oldest".

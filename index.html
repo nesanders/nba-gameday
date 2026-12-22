@@ -121,6 +121,7 @@ main{padding-top:.6rem;padding-bottom:1.5rem}
 }
 .controls{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;margin:.1rem 0 .4rem}
 .controls .sp{flex:1}
+@media (max-width:520px){#controls{gap:.25rem}#controls button,#controls select{padding:.2rem .4rem}}
 
 /* plays */
 .per h2{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:.7rem 0 .15rem;padding-bottom:.2rem;border-bottom:1px solid var(--line)}
@@ -139,6 +140,7 @@ ul{list-style:none;margin:0;padding:0}
 
 /* box score */
 .boxbar{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;margin:.1rem 0 .4rem;font-size:13px}
+.more{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent)}
 .tw,.tw0{overflow-x:auto;border:1px solid var(--line);border-radius:8px;margin-bottom:.6rem;scrollbar-width:thin}
 table{border-collapse:separate;border-spacing:0;font-size:12.5px;font-variant-numeric:tabular-nums}
 th,td{padding:.18rem .3rem;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line)}
@@ -172,7 +174,7 @@ th{font-weight:600;color:var(--muted);background:var(--card);cursor:help}
 #homeLeaders{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:.6rem}
 #gameView[data-mode=list] #score,#gameView[data-mode=list] #tabs,#gameView[data-mode=list] #panes,#gameView[data-mode=game] #gameList{display:none}
 #homeGames,#gameList{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:.6rem}
-@media (max-width:700px){#homeView{display:flex;flex-direction:column}#homeStatus{order:-2}#hGames{order:-1}}   /* phones: games first */
+@media (max-width:700px){#homeView{display:flex;flex-direction:column}#homeStatus{order:-2}#hGames{order:-1}#hFlow{order:0}#hLead{order:1}}   /* phones: games first */
 .gc{border:1px solid var(--line);border-radius:10px;padding:.45rem .6rem .5rem;cursor:pointer;font-size:13px;min-width:0}
 .gc:hover,.gc:focus-visible{border-color:var(--accent);outline:none}
 .gc .st{font-size:11.5px;color:var(--muted);margin-bottom:.15rem}
@@ -310,7 +312,7 @@ footer{font-size:11px;color:var(--muted);text-align:center;padding:.5rem 0 1.5re
       <h1><a href="./" id="logo" title="Home: all games and top performers">🏀<span class="lt"> NBA Gameday</span></a></h1>
       <span class="seg" role="group" aria-label="View">
         <button id="navGame" aria-pressed="true">Games</button>
-        <button id="navLeaders" aria-pressed="false"><span class="lg">Top performers</span><span class="sm">Leaders</span></button>
+        <button id="navLeaders" aria-pressed="false">Leaders</button>
         <button id="navSeason" aria-pressed="false">Season</button>
         <button id="navStand" aria-pressed="false"><span class="lg">Standings</span><span class="sm">Table</span></button>
       </span>
@@ -355,7 +357,7 @@ footer{font-size:11px;color:var(--muted);text-align:center;padding:.5rem 0 1.5re
           <span id="filters" class="seg"></span>
           <select id="period" aria-label="Period"><option value="all">All</option></select>
           <span class="sp"></span>
-          <button id="order" title="Toggle play order">Newest first</button>
+          <button id="order" title="Newest plays first: tap to reverse">Newest</button>
         </div>
         <div id="list"></div>
         <p class="empty" id="empty" hidden>No plays yet.</p>
@@ -1740,14 +1742,20 @@ function courtLayer(full, ac, hc, away, home) {
   if (!full) {
     const c = svgEl('g', { transform: 'translate(0 47) scale(1 -1)' });
     c.append(halfCourt(hc));
-    g.append(c, svgEl('text', { class: 'sh-home', x: 25, y: 3.5, 'text-anchor': 'middle', 'font-size': 2.5, fill: hc, 'fill-opacity': 0.75 }, home.abbr));
+    g.append(c);
   } else {
     const l = svgEl('g', { transform: 'matrix(0 1 1 0 0 0)' }), r = svgEl('g', { transform: 'matrix(0 -1 -1 0 94 50)' });
     l.append(halfCourt(ac)); r.append(halfCourt(hc));
     g.append(l, r, svgEl('line', { x1: 47, y1: 0, x2: 47, y2: 50 }));
-    for (const [t, x, col] of [[away, 9.5, ac], [home, 84.5, hc]])      // each team's name in its own paint
-      g.append(svgEl('text', { class: 'sh-home', x, y: 26.4, 'text-anchor': 'middle', 'font-size': 4.2, fill: col, 'fill-opacity': 0.55 }, t.abbr));
   }
+  return g;
+}
+// team names, drawn above the shots at low opacity so a name never hides a shot but stays readable under them
+function courtLabels(full, ac, hc, away, home) {
+  const g = svgEl('g');
+  if (!full) g.append(svgEl('text', { class: 'sh-home', x: 25, y: 3.5, 'text-anchor': 'middle', 'font-size': 2.5, fill: hc, 'fill-opacity': 0.4 }, home.abbr));
+  else for (const [t, x, col] of [[away, 9.5, ac], [home, 84.5, hc]])      // each team's name in its own paint
+    g.append(svgEl('text', { class: 'sh-home', x, y: 26.4, 'text-anchor': 'middle', 'font-size': 4.2, fill: col, 'fill-opacity': 0.3 }, t.abbr));
   return g;
 }
 
@@ -1829,7 +1837,7 @@ function renderShots() {
     if (fresh.has(p.id)) g.append(svgEl('circle', { class: 'sh-new', cx: x, cy: y, r: 1.2, stroke: color }));
     dots.append(g);
   });
-  svg.append(dots);
+  svg.append(courtLabels(full, raw(away), raw(home), away, home), dots);
 
   const readout = el('div', 'fl-readout');
   const show = id => {
@@ -2121,6 +2129,18 @@ $('#box').addEventListener('scroll', e => {
   requestAnimationFrame(() => (syncing = false));
 }, true);
 
+// fade the right edge of sideways-scrolling tables while there is more to scroll to (.more)
+function refreshCues() {
+  for (const w of document.querySelectorAll('.tw,.tw0,.stw')) w.classList.toggle('more', w.scrollWidth - w.clientWidth - w.scrollLeft > 4);
+}
+{
+  let cueQ = 0;
+  const queue = () => { if (!cueQ) cueQ = requestAnimationFrame(() => { cueQ = 0; refreshCues(); }); };
+  document.addEventListener('scroll', e => { if (e.target.classList && e.target.matches('.tw,.tw0,.stw')) queue(); }, true);
+  window.addEventListener('resize', queue);
+  new MutationObserver(queue).observe(document.querySelector('main'), { childList: true, subtree: true });
+}
+
 // ---------------------------------------------------------------- top performers
 const CATS = [   // order = card order on Top performers and the home summary; Game Score leads
   { h: 'Game Score', v: r => r.gmsc, f: f1 },
@@ -2409,6 +2429,8 @@ function renderSeason(d) {
   vals.sort((a, b) => (a.v == null) - (b.v == null) || sort.dir * (a.v - b.v));
   const shown = tab === 'avg' ? vals : vals.slice(0, SEASON_TOP);
   $('#seasonTable').replaceChildren(seasonTable(tab, shown));
+  const sw = $('#seasonTable .stw'), sth = sw && sw.querySelector('th[aria-sort]');       // keep the sorted column on screen
+  if (sth && sw.clientWidth) { const need = sth.offsetLeft + sth.offsetWidth - sw.clientWidth + 8; if (need > 0) sw.scrollLeft = need; }
   // say which end of the column is on screen: "Highest 50 of all team games by +/- (best)", "Lowest 50 … by TO (best)"
   const col = SEASON_COLS[tab].find(c => c[1] === sort.k)?.[0] || sort.k, end = seasonEnd(tab, sort);
   const kind = tab === 'pg' ? 'player' : 'team';
@@ -2711,7 +2733,7 @@ function renderStandings() {
 }
 
 // ---------------------------------------------------------------- views, routing, misc
-function setStatus(sel, msg, err) { const s = $(sel); s.textContent = msg; s.classList.toggle('err', !!err); }
+function setStatus(sel, msg, err) { const s = $(sel); s.textContent = msg; s.classList.toggle('err', !!err); s.hidden = msg === 'Final.'; }
 const viewStatus = () => ({ game: '#status', leaders: '#ldStatus', home: '#homeStatus', season: '#seasonStatus', standings: '#standStatus' })[state.view];
 
 function setView(v, load = true) {
@@ -2916,7 +2938,7 @@ $('#standMode').querySelectorAll('button').forEach(b => (b.onclick = () => {
 $('#tabs').querySelectorAll('button').forEach(b => (b.onclick = () => setTab(b.dataset.tab)));
 $('#period').onchange = e => { state.period = e.target.value; renderPlays(); writeHash(); };
 $('#order').onclick = () => { state.newest = !state.newest; syncOrder(); renderPlays(); writeHash(); };
-const syncOrder = () => ($('#order').textContent = state.newest ? 'Newest first' : 'Oldest first');
+const syncOrder = () => { $('#order').textContent = state.newest ? 'Newest' : 'Oldest'; $('#order').title = (state.newest ? 'Newest' : 'Oldest') + ' plays first: tap to reverse'; };
 window.addEventListener('popstate', () => applyHash(false));
 
 // pause all polling while the tab is hidden; refresh immediately on return

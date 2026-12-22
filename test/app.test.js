@@ -746,7 +746,7 @@ test('game URL: a shared link restores filter, quarter, order and box sort', asy
   await app.settle(() => app.$$('#list li').length > 0 && app.$$('table.bx').length === 2);
   assert.equal(app.$('#filters button[aria-pressed=true]').textContent, 'MIA');
   assert.equal(app.$('#period').value, '1');
-  assert.equal(app.$('#order').textContent, 'Oldest first');
+  assert.equal(app.$('#order').textContent, 'Oldest');
   assert.ok(app.$$('#list li .tm').every(t => t.textContent === 'MIA'));
   assert.ok(app.$$('#list .per h2').every(h => h.textContent === '1st Quarter'));
   const clocks = app.$$('#list li .clk').map(c => c.textContent);
