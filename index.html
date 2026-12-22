@@ -265,6 +265,10 @@ table.qt{width:100%;table-layout:fixed}                 /* equal quarter columns
 
 /* season tables */
 #seasonView .controls{gap:.4rem}
+#seasonMore{flex-basis:100%}
+#seasonMore summary{cursor:pointer;color:var(--muted);font-size:13px;width:max-content;padding:.1rem 0}
+#seasonMore[open] summary,#seasonMore.on summary{color:var(--fg)}
+#seasonFilters{display:flex;flex-wrap:wrap;gap:.4rem;margin:.3rem 0 .1rem}
 #seasonView input[type=search]{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:.2rem .5rem;width:9em}
 #seasonView .ck{display:inline-flex;align-items:center;gap:.25rem;font-size:13px}
 .sd{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,660px),1fr));gap:.9rem;align-items:start}
@@ -399,6 +403,7 @@ footer{font-size:11px;color:var(--muted);text-align:center;padding:.5rem 0 1.5re
       <select id="seasonTeam" aria-label="Team"></select>
       <input id="seasonFind" type="search" placeholder="Player" aria-label="Find a player" autocomplete="off">
       <label class="ck" id="seasonAllWrap"><input type="checkbox" id="seasonAll"> All players</label>
+      <details id="seasonMore"><summary>Filters<span id="seasonN"></span></summary><div id="seasonFilters"></div></details>
     </div>
     <p class="status" id="seasonStatus"></p>
     <div id="seasonTable"></div>
@@ -2377,7 +2382,21 @@ const SEASON_TABS = {
   tg: { file: 'season-best.json', metrics: SEASON_T, sort: 'mar' },
 };
 const seasonData = {};          // file name -> parsed JSON
-const seasonState = { tab: 'avg', team: '', find: '', all: false, sort: { avg: { k: 'pts', dir: -1 }, pg: { k: 'gmsc', dir: -1 }, tg: { k: 'mar', dir: -1 } } };
+// Filters beyond team and name: [state key, URL key, label, options [value, text], tabs it applies to (a = per game, p = player games, t = team games)].
+// venue/role/mins cut the games that count (so per-game averages are recomputed from them); the rest pick players.
+const HT_CUTS = [['lt76', 0, 75, 'Under 6\u20194\u201d'], ['76-79', 76, 79, '6\u20194\u201d\u20136\u20197\u201d'], ['80-82', 80, 82, '6\u20198\u201d\u20136\u201910\u201d'], ['83+', 83, 99, '6\u201911\u201d and up']];
+const AGE_CUTS = [['lt23', 0, 22, 'Under 23'], ['23-26', 23, 26, '23\u201326'], ['27-30', 27, 30, '27\u201330'], ['31+', 31, 99, '31 and over']];
+const EXP_CUTS = [['0', 0, 0, 'Rookies'], ['1-3', 1, 3, '1\u20133 years'], ['4-9', 4, 9, '4\u20139 years'], ['10+', 10, 99, '10+ years']];
+const SEASON_FILTERS = [
+  ['venue', 'vn', 'Home or away', [['', 'Home & away'], ['h', 'Home games'], ['a', 'Away games']], 'apt'],
+  ['role', 'rl', 'Starters or bench', [['', 'Starters & bench'], ['s', 'Starters'], ['b', 'Bench']], 'ap'],
+  ['mins', 'mn', 'Minutes in a game', [['', 'Any minutes'], ['10', '10+ minutes'], ['20', '20+ minutes'], ['30', '30+ minutes']], 'ap'],
+  ['pos', 'pos', 'Position', [['', 'All positions'], ['G', 'Guards'], ['F', 'Forwards'], ['C', 'Centers']], 'ap'],
+  ['ht', 'ht', 'Height', [['', 'Any height'], ...HT_CUTS.map(c => [c[0], c[3]])], 'ap'],
+  ['age', 'age', 'Age', [['', 'Any age'], ...AGE_CUTS.map(c => [c[0], c[3]])], 'ap'],
+  ['exp', 'exp', 'Experience', [['', 'Any experience'], ...EXP_CUTS.map(c => [c[0], c[3]])], 'ap'],
+];
+const seasonState = { tab: 'avg', team: '', find: '', all: false, venue: '', role: '', mins: '', pos: '', ht: '', age: '', exp: '', sort: { avg: { k: 'pts', dir: -1 }, pg: { k: 'gmsc', dir: -1 }, tg: { k: 'mar', dir: -1 } } };
 const fmtDay = d => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 const rowObj = (cols, r) => Object.fromEntries(cols.map((c, i) => [c, r[i]]));
 
@@ -2387,16 +2406,21 @@ async function seasonFile(name) {
 }
 
 // Best games: the small file holds the exact top 50 for every column; filtering needs every row.
-const seasonFiltered = () => !!(seasonState.team || seasonState.find.trim());
+const seasonActive = tab => SEASON_FILTERS.filter(f => f[4].includes(tab[0]) && seasonState[f[0]]);
+const seasonFiltered = () => !!(seasonState.team || seasonState.find.trim() || seasonActive(seasonState.tab).length);
+const BIO_KEYS = ['pos', 'ht', 'age', 'exp'];
+const needsBio = tab => tab !== 'tg' && BIO_KEYS.some(k => seasonState[k]);
+const needsGames = tab => (tab === 'avg' ? ['venue', 'role', 'mins'].some(k => seasonState[k]) : seasonFiltered());     // else the small files hold everything shown
+const SEASON_SUMS = ['min', 'pts', 'fgm', 'fga', 'tpm', 'tpa', 'ftm', 'fta', 'orb', 'drb', 'ast', 'stl', 'blk', 'tov', 'pf', 'pm'];   // as SUMS in the builder
 async function loadSeason() {
   if (state.view !== 'season') return;
   const tab = SEASON_TABS[seasonState.tab];
-  const name = seasonState.tab !== 'avg' && seasonFiltered() ? 'season-games.json' : tab.file;
-  if (!seasonData[name]) setStatus('#seasonStatus', 'Loading…');
+  const name = needsGames(seasonState.tab) ? 'season-games.json' : tab.file;
+  if (!seasonData[name] || (needsBio(seasonState.tab) && !seasonData['season-bio.json'])) setStatus('#seasonStatus', 'Loading…');
   try {
-    const d = await seasonFile(name);
+    const [d, bio] = await Promise.all([seasonFile(name), needsBio(seasonState.tab) ? seasonFile('season-bio.json') : null]);
     if (state.view !== 'season') return;
-    renderSeason(d);
+    renderSeason(d, bio);
   } catch (e) {
     setStatus('#seasonStatus', 'Season data isn’t available yet (' + e.message + ').', true);
     $('#seasonTable').replaceChildren();
@@ -2408,22 +2432,51 @@ function teamMatch(abbr) {
   return !t || (t === '*' ? followed(abbr) : abbr === t);
 }
 
-function renderSeason(d) {
+// player bio filters: bio row = [pos, height in, weight lb, born YYYY-MM-DD, years of experience]
+const inCuts = (cuts, key, v) => { const c = cuts.find(x => x[0] === key); return v != null && !!c && v >= c[1] && v <= c[2]; };
+const ageOf = born => (born ? Math.floor((Date.now() - Date.parse(born)) / 3.15576e10) : null);
+function bioOk(bio, id) {
+  const S = seasonState;
+  if (!BIO_KEYS.some(k => S[k])) return true;
+  const r = bio?.players[id];
+  return !!r && (!S.pos || r[0] === S.pos) && (!S.ht || inCuts(HT_CUTS, S.ht, r[1])) && (!S.age || inCuts(AGE_CUTS, S.age, ageOf(r[3]))) && (!S.exp || inCuts(EXP_CUTS, S.exp, r[4]));
+}
+// a player-game row passes the venue / role / minutes filters
+const gameOk = o => { const S = seasonState; return (!S.venue || o.home === (S.venue === 'h' ? 1 : 0)) && (!S.role || o.gs === (S.role === 's' ? 1 : 0)) && (!S.mins || o.min >= +S.mins); };
+// season averages recomputed from player-game rows (what the builder does for season-players.json), over the games that pass `keep`
+function aggregatePlayers(g, keep) {
+  const agg = new Map(), played = new Map();
+  for (const r of g.rows) {
+    const o = rowObj(g.pcols, r);
+    played.set(o.p, (played.get(o.p) || 0) + 1);
+    if (!keep(o)) continue;
+    let a = agg.get(o.p);
+    if (!a) agg.set(o.p, (a = { p: o.p, t: o.t, gp: 0, gs: 0, gmsc: 0, ...Object.fromEntries(SEASON_SUMS.map(k => [k, 0])) }));
+    a.t = o.t; a.gp++; a.gs += o.gs; a.gmsc += SEASON_P.gmsc.v(o);
+    for (const k of SEASON_SUMS) a[k] += o[k];
+  }
+  const teamGames = g.teams.map((_, t) => g.trows.filter(r => r[1] === t).length);
+  return { teams: g.teams, players: g.players, teamGames, through: g.through, rows: [...agg.values()].map(a => ({ ...a, gmsc: Math.round(a.gmsc * 10) / 10, gpAll: played.get(a.p) })) };
+}
+
+function renderSeason(d, bio) {
   const tab = seasonState.tab, def = SEASON_TABS[tab], sort = seasonState.sort[tab], m = def.metrics[sort.k];
-  const find = seasonState.find.trim().toLowerCase();
+  const find = seasonState.find.trim().toLowerCase(), S = seasonState;
   let rows;
   if (tab === 'avg') {
-    rows = d.rows.map(r => { const o = rowObj(d.cols, r); o.tm = d.teams[o.t]; o.name = d.players[o.p][1]; o.pid = d.players[o.p][0]; return o; })
-      .filter(o => teamMatch(o.tm) && (!find || o.name.toLowerCase().includes(find)));
-    // qualified: played in at least 70% of their team's games (NBA leaderboards use a similar rule)
-    if (!seasonState.all && !find) rows = rows.filter(o => o.gp >= 0.7 * d.teamGames[o.t]);
+    const full = !!d.pcols, src = full ? aggregatePlayers(d, o => gameOk(o) && teamMatch(d.teams[o.t])) : d;     // full file: averages over the games that pass the filters
+    rows = (full ? src.rows : d.rows.map(r => rowObj(d.cols, r))).map(o => ({ ...o, tm: src.teams[o.t], name: src.players[o.p][1], pid: src.players[o.p][0] }))
+      .filter(o => (full || teamMatch(o.tm)) && bioOk(bio, o.pid) && (!find || o.name.toLowerCase().includes(find)));
+    // qualified: played in at least 70% of their team's games (NBA leaderboards use a similar rule), counted over all their games
+    if (!S.all && !find) rows = rows.filter(o => (o.gpAll ?? o.gp) >= 0.7 * src.teamGames[o.t]);
   } else if (tab === 'pg') {
     rows = d.rows.map(r => { const o = rowObj(d.pcols, r), g = d.games[o.g];
-      return { ...o, tm: d.teams[o.t], op: d.teams[o.o], name: d.players[o.p][1], gid: g[0], day: g[1] }; })
-      .filter(o => teamMatch(o.tm) && (!find || o.name.toLowerCase().includes(find)));
+      return { ...o, tm: d.teams[o.t], op: d.teams[o.o], name: d.players[o.p][1], pid: d.players[o.p][0], gid: g[0], day: g[1] }; })
+      .filter(o => teamMatch(o.tm) && gameOk(o) && bioOk(bio, o.pid) && (!find || o.name.toLowerCase().includes(find)));
   } else {
     rows = d.trows.map(r => { const o = rowObj(d.tcols, r), g = d.games[o.g];
-      return { ...o, tm: d.teams[o.t], op: d.teams[o.o], gid: g[0], day: g[1] }; }).filter(o => teamMatch(o.tm));
+      return { ...o, tm: d.teams[o.t], op: d.teams[o.o], gid: g[0], day: g[1] }; })
+      .filter(o => teamMatch(o.tm) && (!S.venue || o.home === (S.venue === 'h' ? 1 : 0)));
   }
   const vals = rows.map(o => ({ o, v: m.v(o) }));
   vals.sort((a, b) => (a.v == null) - (b.v == null) || sort.dir * (a.v - b.v));
@@ -2434,9 +2487,10 @@ function renderSeason(d) {
   // say which end of the column is on screen: "Highest 50 of all team games by +/- (best)", "Lowest 50 … by TO (best)"
   const col = SEASON_COLS[tab].find(c => c[1] === sort.k)?.[0] || sort.k, end = seasonEnd(tab, sort);
   const kind = tab === 'pg' ? 'player' : 'team';
-  const what = tab === 'avg' ? rows.length + ' players' + (!seasonState.all && !find ? ' (qualified)' : '') + ' · ' + end.dir.toLowerCase() + ' ' + col + ' first'
+  const fl = seasonActive(tab).map(f => f[3].find(o => o[0] === seasonState[f[0]])[1].toLowerCase()).join(', ');
+  const what = (tab === 'avg' ? rows.length + ' players' + (!seasonState.all && !find ? ' (qualified)' : '') + ' · ' + end.dir.toLowerCase() + ' ' + col + ' first'
     : rows.length <= SEASON_TOP ? rows.length + ' ' + kind + ' games by ' + col + ' · ' + end.dir.toLowerCase() + ' first'
-    : end.dir + ' ' + SEASON_TOP + ' of ' + (seasonFiltered() ? rows.length : 'all') + ' ' + kind + ' games by ' + col + end.verdict;
+    : end.dir + ' ' + SEASON_TOP + ' of ' + (seasonFiltered() ? rows.length : 'all') + ' ' + kind + ' games by ' + col + end.verdict) + (fl ? ' · ' + fl : '');
   setStatus('#seasonStatus', d.through ? 'Regular season through ' + fmtDay(d.through) + ' · ' + what : what);
 }
 
@@ -2536,6 +2590,17 @@ function syncSeasonControls() {
   sel.value = seasonState.team;
   $('#seasonFind').value = seasonState.find;
   $('#seasonAll').checked = seasonState.all;
+  const box = $('#seasonFilters');
+  if (!box.childNodes.length) for (const [key, , label, opts] of SEASON_FILTERS) {
+    const sel = el('select'); sel.setAttribute('aria-label', label); sel.dataset.f = key;
+    for (const [v, t] of opts) sel.append(new Option(t, v));
+    sel.onchange = () => { seasonState[key] = sel.value; syncSeasonControls(); writeHash(); loadSeason(); };
+    box.append(sel);
+  }
+  for (const sel of box.children) { const f = SEASON_FILTERS.find(x => x[0] === sel.dataset.f); sel.hidden = !f[4].includes(tab[0]); sel.value = seasonState[f[0]]; }
+  const n = seasonActive(tab).length;
+  $('#seasonN').textContent = n ? ' (' + n + ')' : '';
+  $('#seasonMore').classList.toggle('on', n > 0);
 }
 $('#seasonTabs').querySelectorAll('button').forEach(b => (b.onclick = () => {
   if (seasonState.tab === b.dataset.s) return;
@@ -2807,6 +2872,7 @@ function writeViewState(q) {
     if (seasonState.team) q.set('team', seasonState.team === '*' ? 'followed' : seasonState.team);
     if (seasonState.find.trim()) q.set('q', seasonState.find.trim());
     if (seasonState.all && tab === 'avg') q.set('all', '1');
+    for (const f of seasonActive(tab)) q.set(f[1], seasonState[f[0]]);
     if (ss.k !== def.sort) q.set('sort', ss.k);
     if (ss.dir !== def.metrics[ss.k].best) q.set('dir', ss.dir > 0 ? 'asc' : 'desc');
   }
@@ -2847,6 +2913,7 @@ function readViewState(q, view) {
     seasonState.team = t === 'followed' ? '*' : TEAMS.includes(t) ? t : '';
     seasonState.find = q.get('q') || '';
     seasonState.all = q.get('all') === '1';
+    for (const [key, param, , opts] of SEASON_FILTERS) seasonState[key] = opts.some(o => o[0] && o[0] === q.get(param)) ? q.get(param) : '';
     const k = def.metrics[q.get('sort')] ? q.get('sort') : def.sort;
     seasonState.sort[tab] = { k, dir: dir ?? def.metrics[k].best };
   }

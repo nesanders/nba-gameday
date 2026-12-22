@@ -1,0 +1,54 @@
+[
+{
+"id": "4278039",
+"displayName": "Nickeil Alexander-Walker",
+"height": 77,
+"weight": 205,
+"dateOfBirth": "1998-09-02T07:00Z",
+"experience": {
+"years": 8
+},
+"position": {
+"abbreviation": "G"
+}
+},
+{
+"id": "4873201",
+"displayName": "Asa Newell",
+"height": 83,
+"weight": 224,
+"dateOfBirth": "2005-10-05T07:00Z",
+"experience": {
+"years": 2
+},
+"position": {
+"abbreviation": "F"
+}
+},
+{
+"id": "5106283",
+"displayName": "Dillon Mitchell",
+"height": 80,
+"weight": 210,
+"dateOfBirth": "2003-10-03T07:00Z",
+"experience": {
+"years": 0
+},
+"position": {
+"abbreviation": "F"
+}
+},
+{
+"id": "4702177",
+"displayName": "Keon Ellis",
+"height": 76,
+"weight": 175,
+"dateOfBirth": "2000-01-08T08:00Z",
+"experience": {
+"years": 5
+},
+"position": {
+"abbreviation": "G"
+}
+}
+]
