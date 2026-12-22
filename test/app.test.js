@@ -604,12 +604,14 @@ test('logo returns home; home cards open their game', async () => {
   await app.settle(() => /g=401910032/.test(app.window.location.hash) && /^Live/.test(app.$('#status').textContent));
 });
 
-test('leaderboard rows open their game (click or Enter); the player name still links out', async () => {
+test('leaderboard rows open their game (click or Enter); the player name opens the player card, not the game', async () => {
   const app = await boot({ hash: '#v=leaders' });
   await app.settle(() => app.$$('#leaders .card').length === 12);
   const row = app.$$('#leaders .card').find(c => c.querySelector('h3').textContent === 'Points').querySelector('li.go');   // top scorer: Alexander-Walker, ATL vs DET (final)
-  row.querySelector('a').click();                                     // name -> Basketball Reference, not the game
+  row.querySelector('a').click();                                     // name -> player card, not the game
   assert.equal(app.$('#leadersView').hidden, false);
+  assert.equal(app.$('#player').hidden, false);
+  app.$('#pClose').click();
   assert.match(row.querySelector('a').href, /basketball-reference\.com/);
   row.querySelector('.sub').click();
   await app.settle(() => app.$('#status').textContent === 'Final.');
