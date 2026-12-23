@@ -191,7 +191,9 @@ th{font-weight:600;color:var(--muted);background:var(--card);cursor:help}
 .hh{display:flex;align-items:center;gap:.6rem;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:.8rem 0 .35rem}
 .hh button{font-size:12px;text-transform:none;letter-spacing:0}
 #homeLeaders{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:.6rem}
-#gameView[data-mode=list] #score,#gameView[data-mode=list] #tabs,#gameView[data-mode=list] #panes,#gameView[data-mode=game] #gameList{display:none}
+#gameView[data-mode=list] #score,#gameView[data-mode=list] #tabs,#gameView[data-mode=list] #panes,#gameView[data-mode=game] #gameList,#gameView[data-mode=game] #gsortList{display:none}
+#gsortList{margin:.1rem 0 .5rem}
+.gsort button{font-size:12px;text-transform:none;letter-spacing:0}
 #homeGames,#gameList{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:.6rem}
 @media (max-width:700px){#homeView{display:flex;flex-direction:column}#homeStatus{order:-2}#hGames{order:-1}#hFlow{order:0}#hLead{order:1}}   /* phones: games first */
 .gc{border:1px solid var(--line);border-radius:10px;padding:.45rem .6rem .5rem;cursor:pointer;font-size:13px;min-width:0}
@@ -373,6 +375,7 @@ footer{font-size:11px;color:var(--muted);text-align:center;padding:.5rem 0 1.5re
   <section id="gameView" data-tab="plays" data-mode="list">
     <div id="score" hidden aria-live="polite"></div>
     <p class="status" id="status"></p>
+    <div class="gsort seg" id="gsortList" role="group" aria-label="Sort games"></div>
     <div id="gameList"></div>
     <div id="panes">
       <div id="tabs" class="seg" role="tablist">
@@ -412,7 +415,7 @@ footer{font-size:11px;color:var(--muted);text-align:center;padding:.5rem 0 1.5re
       <div id="homeFlow"></div>
     </div>
     <div id="hGames">
-      <h2 class="hh">Games</h2>
+      <h2 class="hh">Games <span class="gsort seg" id="gsortHome" role="group" aria-label="Sort games"></span></h2>
       <div id="homeGames"></div>
     </div>
   </section>
@@ -472,7 +475,7 @@ const store = {
 };
 
 // user-adjustable refresh intervals, in seconds (settings panel)
-const DEFAULTS = { live: 10, box: 60, others: 60, leaders: 300, breaks: true, lite: true, bust: false, follow: ['LAL', 'SA', 'PHI'] };
+const DEFAULTS = { live: 10, box: 60, others: 60, leaders: 300, breaks: true, lite: true, bust: false, follow: ['LAL', 'SA', 'PHI'], gameSort: 'fav' };
 // ESPN team abbreviations (Spurs are SA, Pelicans NO, Knicks NY, Warriors GS, Jazz UTAH, Wizards WSH)
 const TEAMS = ['ATL', 'BOS', 'BKN', 'CHA', 'CHI', 'CLE', 'DAL', 'DEN', 'DET', 'GS', 'HOU', 'IND', 'LAC', 'LAL', 'MEM',
   'MIA', 'MIL', 'MIN', 'NO', 'NY', 'OKC', 'ORL', 'PHI', 'PHX', 'POR', 'SAC', 'SA', 'TOR', 'UTAH', 'WSH'];
@@ -485,9 +488,13 @@ const settings = { ...DEFAULTS, ...savedSettings };
 const saveSettings = () => store.set('nbapbp.settings',
   Object.fromEntries([['v', 2], ...Object.entries(settings).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(DEFAULTS[k]))]));
 const followed = t => !!t && settings.follow.includes(t.abbr ?? t);
-// games involving a followed team first, otherwise scoreboard order (by tip-off)
-const orderedGames = () => state.games.filter(g => followed(g.away) || followed(g.home))
-  .concat(state.games.filter(g => !followed(g.away) && !followed(g.home)));
+// default: games involving a followed team first, then the rest, each group by tip-off; settings.gameSort 'time': everything by tip-off
+const byStart = (a, b) => (a.start || 0) - (b.start || 0);
+const orderedGames = () => {
+  const all = state.games.slice().sort(byStart);
+  if (settings.gameSort === 'time') return all;
+  return all.filter(g => followed(g.away) || followed(g.home)).concat(all.filter(g => !followed(g.away) && !followed(g.home)));
+};
 const sec = k => settings[k] * 1000;
 
 const state = {
@@ -810,7 +817,7 @@ function parseEvent(e) {
   const cs = (comp.competitors || []).map(team);
   const st = e.status?.type || comp.status?.type || {};
   const away = cs.find(c => c.homeAway === 'away') || cs[0], home = cs.find(c => c.homeAway === 'home') || cs[1];
-  return { id: String(e.id), away, home, state: st.state, detail: st.shortDetail || st.detail || '',
+  return { id: String(e.id), start: Date.parse(e.date || comp.date) || 0, away, home, state: st.state, detail: st.shortDetail || st.detail || '',
     broadcast: castText(comp.geoBroadcasts, away, home) };
 }
 
@@ -965,6 +972,17 @@ function renderDay() {
   $('#today').hidden = !state.date;
 }
 
+// "Favorites first | Start time" toggle on the home page and the games grid; the choice is a setting
+function syncGameSort() {
+  for (const box of [$('#gsortHome'), $('#gsortList')]) {
+    box.replaceChildren(...[['fav', 'Favorites first'], ['time', 'Start time']].map(([v, label]) => {
+      const b = el('button', null, label);
+      b.setAttribute('aria-pressed', String(settings.gameSort === v));
+      b.onclick = () => { if (settings.gameSort === v) return; settings.gameSort = v; saveSettings(); renderListing(); renderGames(); };
+      return b;
+    }));
+  }
+}
 function renderGames() {
   const box = $('#games');
   box.replaceChildren();
@@ -992,6 +1010,7 @@ function renderGames() {
 // They share the per-game box data loop (loadLeaders).
 const listing = () => state.view === 'home' || state.view === 'leaders' || (state.view === 'game' && !state.gameId);
 function renderListing() {
+  syncGameSort();
   if (state.view === 'home') renderHome();
   else if (state.view === 'leaders') renderLeaders();
   else if (!state.gameId) renderGameList();
