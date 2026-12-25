@@ -377,15 +377,18 @@ test('stat chart: 3P% rolling 10 by default; the stat and window are chosen on t
   assert.equal(app.$('#flow select[aria-label="Stat"]').value, 'tp');
   assert.deepEqual(app.$$('#flow .fl-stat .seg button').map(b => b.textContent), ['Last 5', 'Last 10', 'Last 20', 'Game']);
   assert.equal(app.$('#flow .fl-stat .seg button[aria-pressed=true]').textContent, 'Last 10');
+  assert.equal(app.$('#flow .fl-kind').textContent, 'Moving average · last 10 attempts');
   assert.doesNotMatch(app.window.location.hash, /fs=|fw=/);
   app.$$('#flow .fl-stat .seg button')[3].click();
   await app.settle(() => /fw=all/.test(app.window.location.hash));
   assert.equal(app.$('#flow .fl-stat .seg button[aria-pressed=true]').textContent, 'Game');
+  assert.equal(app.$('#flow .fl-kind').textContent, 'Cumulative · whole game so far');
   const sel = app.$('#flow select[aria-label="Stat"]');
   sel.value = 'stl'; sel.dispatchEvent(new app.window.Event('change', { bubbles: true }));
   await app.settle(() => app.$('#flow svg[data-stat]').dataset.stat === 'stl');
   assert.match(app.window.location.hash, /fs=stl/);
   assert.equal(app.$$('#flow .fl-stat .seg button').length, 0, 'counts have no window');
+  assert.equal(app.$('#flow .fl-kind').textContent, 'Running total');
   assert.equal(app.$$('#flow svg[data-stat] path[stroke]').length >= 2, true);
   const again = await boot({ hash: '#g=' + REG + '&t=flow&fs=ft&fw=5', routes: routesFor(REG) });
   await again.settle(() => again.$$('#flow svg[data-stat]').length === 1);
