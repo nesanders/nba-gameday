@@ -140,10 +140,18 @@ ul{list-style:none;margin:0;padding:0}
 
 /* box score */
 .boxbar{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;margin:.1rem 0 .4rem;font-size:13px}
-#player{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;padding:.8rem}
+#player,#glossary{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;padding:.8rem}
 .pcard{position:relative;background:var(--bg);border:1px solid var(--line);border-radius:12px;width:min(100%,440px);max-height:100%;overflow-y:auto;padding:1rem 1rem .9rem;box-shadow:0 10px 40px rgba(0,0,0,.35)}
-#pClose{position:absolute;top:.4rem;right:.5rem;font-size:20px;line-height:1;padding:.1rem .45rem;border:0;background:none;color:var(--muted)}
-#pClose:hover{color:var(--fg)}
+#pClose,#glClose{position:absolute;top:.4rem;right:.5rem;font-size:20px;line-height:1;padding:.1rem .45rem;border:0;background:none;color:var(--muted)}
+#pClose:hover,#glClose:hover{color:var(--fg)}
+#glossary{z-index:31}
+#glBody{display:grid;grid-template-columns:auto 1fr;gap:.45rem .9rem;margin:.6rem 0 0;font-size:14px}
+#glBody dt{font-weight:700;white-space:nowrap}
+#glBody dd{margin:0;color:var(--muted)}
+button.help{border:0;background:none;color:var(--muted);font-size:17px;line-height:1;padding:.1rem .35rem}
+button.help:hover{color:var(--fg)}
+#tip{position:fixed;z-index:40;max-width:min(260px,calc(100vw - 16px));background:var(--fg);color:var(--bg);font-size:13px;line-height:1.35;padding:.4rem .6rem;border-radius:8px;box-shadow:0 4px 18px rgba(0,0,0,.35);pointer-events:none}
+th[title]{-webkit-touch-callout:none}
 .pcard h2{margin:0 1.6rem .1rem 0;font-size:19px}
 .pcard .pbio{color:var(--muted);font-size:13px;margin:0 0 .8rem}
 .pcard .pbio b{color:var(--fg);font-weight:600}
@@ -365,6 +373,14 @@ footer{font-size:11px;color:var(--muted);text-align:center;padding:.5rem 0 1.5re
   </div>
 </header>
 
+<div id="glossary" hidden>
+  <div class="pcard" role="dialog" aria-modal="true" aria-labelledby="glTitle">
+    <button id="glClose" aria-label="Close">×</button>
+    <h2 id="glTitle">Columns</h2>
+    <dl id="glBody"></dl>
+  </div>
+</div>
+<div id="tip" role="tooltip" hidden></div>
 <div id="player" hidden>
   <div class="pcard" role="dialog" aria-modal="true" aria-labelledby="pName">
     <button id="pClose" aria-label="Close">×</button>
@@ -398,7 +414,7 @@ footer{font-size:11px;color:var(--muted);text-align:center;padding:.5rem 0 1.5re
       <div id="flowPane"><div id="flow"></div></div>
       <div id="shotsPane"><div id="shots"></div></div>
       <div id="boxPane">
-        <div class="boxbar"><span class="muted">Top:</span><span id="topSel" class="seg"></span><span class="muted" id="boxAge"></span></div>
+        <div class="boxbar"><span class="muted">Top:</span><span id="topSel" class="seg"></span><span class="muted" id="boxAge"></span><button class="help" data-help="#box" title="Column definitions" aria-label="Column definitions">ⓘ</button></div>
         <div id="box"></div>
       </div>
     </div>
@@ -432,6 +448,7 @@ footer{font-size:11px;color:var(--muted);text-align:center;padding:.5rem 0 1.5re
       <select id="seasonTeam" aria-label="Team"></select>
       <input id="seasonFind" type="search" placeholder="Player" aria-label="Find a player" autocomplete="off">
       <label class="ck" id="seasonAllWrap"><input type="checkbox" id="seasonAll"> All players</label>
+      <button class="help" data-help="#seasonTable" title="Column definitions" aria-label="Column definitions">ⓘ</button>
       <details id="seasonMore"><summary>Filters<span id="seasonN"></span></summary><div id="seasonFilters"></div></details>
     </div>
     <p class="status" id="seasonStatus"></p>
@@ -445,6 +462,7 @@ footer{font-size:11px;color:var(--muted);text-align:center;padding:.5rem 0 1.5re
         <button data-m="conf" aria-pressed="true">Conference</button>
         <button data-m="div" aria-pressed="false">Division</button>
       </span>
+      <button class="help" data-help="#standTable" title="Column definitions" aria-label="Column definitions">ⓘ</button>
     </div>
     <p class="status" id="standStatus"></p>
     <div id="standTable"></div>
@@ -2729,7 +2747,61 @@ function syncPlayer(id) {                                              // the UR
 }
 $('#pClose').onclick = closePlayer;
 $('#player').addEventListener('click', e => { if (e.target === $('#player')) closePlayer(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && state.player) closePlayer(); });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (!$('#glossary').hidden) closeGlossary();
+  else if (state.player) closePlayer();
+});
+
+// ---------------------------------------------------------------- column help
+// Column headers sort on tap, so the definition (their title) is reached two other ways: press and hold a header for a bubble,
+// or the ⓘ button beside a table for a list of every column. Titles end in "click to sort" on sortable headers; that part is not a definition.
+const HELP = { pressMs: 450, until: 0, timer: 0, hide: 0 };
+const defOf = th => (th.title || '').replace(/(?:^| · )click to sort$/, '');
+function hideTip() { clearTimeout(HELP.hide); $('#tip').hidden = true; }
+function showTip(th) {
+  const tip = $('#tip'), r = th.getBoundingClientRect();
+  tip.textContent = defOf(th);
+  tip.hidden = false;
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  tip.style.left = Math.round(Math.min(Math.max(8, r.left + r.width / 2 - w / 2), innerWidth - w - 8)) + 'px';
+  tip.style.top = Math.round(r.bottom + 8 + h > innerHeight ? Math.max(8, r.top - h - 8) : r.bottom + 8) + 'px';
+  clearTimeout(HELP.hide);
+  HELP.hide = setTimeout(hideTip, 5000);
+}
+{
+  let sx = 0, sy = 0;
+  const cancel = () => { clearTimeout(HELP.timer); HELP.timer = 0; };
+  document.addEventListener('pointerdown', e => {
+    hideTip();
+    const th = e.pointerType !== 'mouse' && e.target.closest && e.target.closest('th[title]');
+    if (!th || !defOf(th)) return;
+    sx = e.clientX; sy = e.clientY;
+    HELP.timer = setTimeout(() => { HELP.timer = 0; HELP.until = Date.now() + 800; showTip(th); }, HELP.pressMs);
+  }, true);
+  document.addEventListener('pointermove', e => { if (HELP.timer && Math.hypot(e.clientX - sx, e.clientY - sy) > 8) cancel(); }, true);
+  for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, cancel, true);
+  document.addEventListener('scroll', () => { cancel(); hideTip(); }, true);
+  document.addEventListener('contextmenu', e => { if (HELP.timer || Date.now() < HELP.until) e.preventDefault(); }, true);
+  document.addEventListener('click', e => {                          // the release of a long press is not a tap: do not sort
+    if (Date.now() < HELP.until && e.target.closest && e.target.closest('th')) { e.stopPropagation(); e.preventDefault(); HELP.until = 0; }
+  }, true);
+}
+function openGlossary(sel) {
+  const seen = new Set(), items = [];
+  for (const th of document.querySelectorAll(sel + ' th[title]')) {
+    const label = th.textContent.trim(), def = defOf(th);
+    if (!label || !def || label === 'Player' || seen.has(label + '\n' + def)) continue;
+    seen.add(label + '\n' + def); items.push([label, def]);
+  }
+  $('#glBody').replaceChildren(...(items.length ? items.flatMap(([l, d]) => [el('dt', null, l), el('dd', null, d)]) : [el('dd', null, 'Nothing to show yet.')]));
+  $('#glossary').hidden = false;
+  $('#glClose').focus();
+}
+const closeGlossary = () => { $('#glossary').hidden = true; };
+document.querySelectorAll('button.help').forEach(b => (b.onclick = () => openGlossary(b.dataset.help)));
+$('#glClose').onclick = closeGlossary;
+$('#glossary').addEventListener('click', e => { if (e.target === $('#glossary')) closeGlossary(); });
 
 // ---------------------------------------------------------------- settings + data usage
 const CHOICES = {
