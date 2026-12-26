@@ -92,7 +92,7 @@ test('Season and Standings have the button too, and Escape closes the glossary b
   season.$('[data-help="#seasonTable"]').click();
   const labels = Array.from(season.$$('#glBody dt'), d => d.textContent);
   assert.ok(['GP', 'PTS', 'TS%', 'GmSc'].every(l => labels.includes(l)), labels.join());
-  assert.equal(season.$$('#glBody dd')[labels.indexOf('TS%')].textContent, 'True shooting %');
+  assert.match(season.$$('#glBody dd')[labels.indexOf('TS%')].textContent, /^True shooting %: PTS \/ \(2 × \(FGA \+ 0\.44 × FTA\)\)/);
   const stand = await boot({ hash: '#v=standings' });
   await stand.settle(() => stand.$$('#standTable thead th').length > 0);
   stand.$('[data-help="#standTable"]').click();
