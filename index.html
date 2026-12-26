@@ -7,8 +7,8 @@
 <title>NBA Gameday</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏀</text></svg>">
 <style>
-:root{--bg:#fff;--fg:#151515;--muted:#6b6b6b;--line:#e4e4e4;--card:#f4f4f5;--accent:#1d6fe0;--live:#d42020;--hl:#fff3b8;--fol:#eaf1fd;--hh:0px}
-@media (prefers-color-scheme:dark){:root{--bg:#0f0f10;--fg:#ececec;--muted:#9a9a9a;--line:#2a2a2c;--card:#1a1a1c;--accent:#6ea8ff;--live:#ff5c5c;--hl:#4a4010;--fol:#16233a}}
+:root{--bg:#fff;--fg:#151515;--muted:#6b6b6b;--line:#e4e4e4;--card:#f4f4f5;--accent:#1d6fe0;--live:#d42020;--hl:#fff3b8;--fol:#eaf1fd;--hh:0px;--tt:7%;--th:14%;--tp:6%}
+@media (prefers-color-scheme:dark){:root{--bg:#0f0f10;--fg:#ececec;--muted:#9a9a9a;--line:#2a2a2c;--card:#1a1a1c;--accent:#6ea8ff;--live:#ff5c5c;--hl:#4a4010;--fol:#16233a;--tt:22%;--th:38%;--tp:15%}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}   /* display rules elsewhere must never override the hidden attribute */
 body{margin:0;font:14px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--fg)}
@@ -126,7 +126,7 @@ main{padding-top:.6rem;padding-bottom:1.5rem}
 /* plays */
 .per h2{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:.7rem 0 .15rem;padding-bottom:.2rem;border-bottom:1px solid var(--line)}
 ul{list-style:none;margin:0;padding:0}
-.p{background:color-mix(in srgb,var(--c,transparent) 6%,transparent);display:grid;grid-template-columns:2.9em 2.7em 1fr auto;gap:.4rem;align-items:baseline;padding:.25rem .2rem;border-bottom:1px solid var(--line);font-size:13px;font-variant-numeric:tabular-nums}
+.p{background:color-mix(in srgb,var(--c,transparent) var(--tp),transparent);display:grid;grid-template-columns:2.9em 2.7em 1fr auto;gap:.4rem;align-items:baseline;padding:.25rem .2rem;border-bottom:1px solid var(--line);font-size:13px;font-variant-numeric:tabular-nums}
 .p .clk{color:var(--muted);font-size:12px}
 .p .tm{font-size:11px;font-weight:700;border-left:3px solid var(--c,transparent);padding-left:.3rem}
 .p .sc{font-size:12px;color:var(--muted);white-space:nowrap}
@@ -168,7 +168,7 @@ th[title]{-webkit-touch-callout:none}
 .pcard .pfoot a{white-space:nowrap}
 a.pl{cursor:pointer}
 .more{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent)}
-.tw{--tint:color-mix(in srgb,var(--c,transparent) 7%,var(--bg));background:var(--tint)}
+.tw{--tint:color-mix(in srgb,var(--c,transparent) var(--tt),var(--bg));background:var(--tint)}
 .tw,.tw0{overflow-x:auto;border:1px solid var(--line);border-radius:8px;margin-bottom:.6rem;scrollbar-width:thin}
 table{border-collapse:separate;border-spacing:0;font-size:12.5px;font-variant-numeric:tabular-nums}
 th,td{padding:.18rem .3rem;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line)}
@@ -188,7 +188,7 @@ th{font-weight:600;color:var(--muted);background:var(--card);cursor:help}
 .bx tfoot td{font-weight:600;background:var(--card);border-bottom:0}
 .bx td.k{font-weight:700}
 .bx .pos{color:var(--muted);font-size:10.5px;margin-left:.25rem}
-.th{padding:.25rem .5rem;border-radius:8px;background:color-mix(in srgb,var(--c,transparent) 14%,var(--bg));display:flex;align-items:baseline;gap:.5rem;margin:.2rem 0 .3rem;font-size:13px}
+.th{padding:.25rem .5rem;border-radius:8px;background:color-mix(in srgb,var(--c,transparent) var(--th),var(--bg));display:flex;align-items:baseline;gap:.5rem;margin:.2rem 0 .3rem;font-size:13px}
 .th .ab{font-weight:700;border-bottom:3px solid var(--c,transparent)}
 .th .pts{margin-left:auto;font-weight:700;font-variant-numeric:tabular-nums}
 .dnp{font-size:12px;color:var(--muted);margin:-.3rem 0 .8rem}
