@@ -12,11 +12,12 @@ test('look-alike team colours: the home team switches to its alternate colour, o
   const pairs = [
     [{ color: '#007ac1', alt: '#ef3b24' }, { color: '#236192', alt: '#78be20' }, '#78be20'],   // OKC away, MIN home: green alternate
     [{ color: '#007ac1', alt: '#ef3b24' }, { color: '#1d428a', alt: '#ffc72c' }, null],        // another blue
+    [{ color: '#007ac1', alt: '#ef3b24' }, { color: '#0c2340', alt: '#236192' }, null],        // OKC vs Minnesota's navy: still both blue
     [{ color: '#860038', alt: null }, { color: '#007ac1', alt: null }, null],                  // already different: home keeps its own
   ];
   for (const [a, h, alt] of pairs) {
     const c = app.eval(`teamColors(${JSON.stringify(a)}, ${JSON.stringify(h)})`);
-    assert.ok(dist(c.a, c.h) > 60, JSON.stringify([a, h, c]));
+    assert.ok(dist(c.a, c.h) > 100, JSON.stringify([a, h, c]));
     if (alt) assert.equal(c.h, alt);
   }
   const c = app.eval(`teamColors({color:'#860038'}, {color:'#007ac1'})`);

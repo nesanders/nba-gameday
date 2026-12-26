@@ -1513,9 +1513,9 @@ function alike(a, b) {
   const d = rgbDist(a, b);
   if (d < 50) return true;
   const ha = hueOf(a), hb = hueOf(b);
-  if (ha == null || hb == null || d >= 110) return false;
+  if (ha == null || hb == null) return d < 100;                // a grey next to anything: needs a clear gap
   const dh = Math.abs(ha - hb);
-  return Math.min(dh, 360 - dh) < 28;
+  return Math.min(dh, 360 - dh) < 35 && d < 210;              // same hue family: a navy and a bright blue are still "both blue"
 }
 // One colour per team for the whole game screen. The away team keeps its own; the home team keeps its own unless it looks
 // like the away team's, in which case its alternate colour is tried, then a fixed contrasting one.
