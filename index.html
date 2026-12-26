@@ -126,7 +126,7 @@ main{padding-top:.6rem;padding-bottom:1.5rem}
 /* plays */
 .per h2{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:.7rem 0 .15rem;padding-bottom:.2rem;border-bottom:1px solid var(--line)}
 ul{list-style:none;margin:0;padding:0}
-.p{display:grid;grid-template-columns:2.9em 2.7em 1fr auto;gap:.4rem;align-items:baseline;padding:.25rem .2rem;border-bottom:1px solid var(--line);font-size:13px;font-variant-numeric:tabular-nums}
+.p{background:color-mix(in srgb,var(--c,transparent) 6%,transparent);display:grid;grid-template-columns:2.9em 2.7em 1fr auto;gap:.4rem;align-items:baseline;padding:.25rem .2rem;border-bottom:1px solid var(--line);font-size:13px;font-variant-numeric:tabular-nums}
 .p .clk{color:var(--muted);font-size:12px}
 .p .tm{font-size:11px;font-weight:700;border-left:3px solid var(--c,transparent);padding-left:.3rem}
 .p .sc{font-size:12px;color:var(--muted);white-space:nowrap}
@@ -168,6 +168,7 @@ th[title]{-webkit-touch-callout:none}
 .pcard .pfoot a{white-space:nowrap}
 a.pl{cursor:pointer}
 .more{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent)}
+.tw{--tint:color-mix(in srgb,var(--c,transparent) 7%,var(--bg));background:var(--tint)}
 .tw,.tw0{overflow-x:auto;border:1px solid var(--line);border-radius:8px;margin-bottom:.6rem;scrollbar-width:thin}
 table{border-collapse:separate;border-spacing:0;font-size:12.5px;font-variant-numeric:tabular-nums}
 th,td{padding:.18rem .3rem;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line)}
@@ -179,7 +180,7 @@ th{font-weight:600;color:var(--muted);background:var(--card);cursor:help}
 .bx td.gs{color:var(--muted);text-align:center}
 .bx{table-layout:fixed}
 .bx td,.bx th{overflow:hidden;text-overflow:ellipsis}
-.bx th:first-child,.bx td:first-child,.ff th:first-child,.ff td:first-child{position:sticky;left:0;z-index:1;text-align:left;background:var(--bg)}
+.bx th:first-child,.bx td:first-child,.ff th:first-child,.ff td:first-child{position:sticky;left:0;z-index:1;text-align:left;background:var(--tint,var(--bg))}
 .bx thead th:first-child,.ff thead th:first-child{background:var(--card)}
 .bx tbody tr:hover td{background:var(--card)}
 .bx .a0{border-left:2px solid var(--line)}
@@ -187,7 +188,7 @@ th{font-weight:600;color:var(--muted);background:var(--card);cursor:help}
 .bx tfoot td{font-weight:600;background:var(--card);border-bottom:0}
 .bx td.k{font-weight:700}
 .bx .pos{color:var(--muted);font-size:10.5px;margin-left:.25rem}
-.th{display:flex;align-items:baseline;gap:.5rem;margin:.2rem 0 .3rem;font-size:13px}
+.th{padding:.25rem .5rem;border-radius:8px;background:color-mix(in srgb,var(--c,transparent) 14%,var(--bg));display:flex;align-items:baseline;gap:.5rem;margin:.2rem 0 .3rem;font-size:13px}
 .th .ab{font-weight:700;border-bottom:3px solid var(--c,transparent)}
 .th .pts{margin-left:auto;font-weight:700;font-variant-numeric:tabular-nums}
 .dnp{font-size:12px;color:var(--muted);margin:-.3rem 0 .8rem}
@@ -795,7 +796,7 @@ function team(c) {
   const t = c.team || {};
   // the summary header's team objects have `name` ("Heat") but no shortDisplayName
   return { id: String(t.id), abbr: t.abbreviation || '?', name: t.shortDisplayName || t.name || t.displayName || '',
-    color: t.color ? '#' + t.color : null, score: c.score ?? '', homeAway: c.homeAway,
+    color: t.color ? '#' + t.color : null, alt: t.alternateColor ? '#' + t.alternateColor : null, score: c.score ?? '', homeAway: c.homeAway,
     lines: (c.linescores || []).map(l => l.displayValue ?? String(l.value ?? '')),
     record: c.records?.[0]?.summary || c.record?.find?.(r => r.type === 'total')?.summary || '',
     winner: c.winner === true,
@@ -1211,7 +1212,7 @@ function renderScore(detail) {
   const side = (t, rev) => {
     const d = el('div', 'tm');
     const ab = el('span', 'ab', t.abbr);
-    if (t.color) ab.style.setProperty('--c', t.color);
+    if (colorOf(t)) ab.style.setProperty('--c', colorOf(t));
     const who = el('span', 'who');
     who.append(homeMark(t), ab);
     const nm = el('span', 'nm', t.name);
@@ -1273,7 +1274,8 @@ function playEl(p) {
   const li = el('li', 'p' + (p.scoring ? ' scoring' : ''));
   const t = teamById(p.teamId);
   const tm = el('span', 'tm', t ? t.abbr : '');
-  if (t?.color) tm.style.setProperty('--c', t.color);
+  const tc = colorOf(t);
+  if (tc) { tm.style.setProperty('--c', tc); li.style.setProperty('--c', tc); }
   const tx = el('span', 'tx', p.text);
   if (p.scoring && p.value) tx.append(el('span', 'v', '+' + p.value));
   li.append(el('span', 'clk', p.clock), tm, tx, el('span', 'sc', p.away != null && p.home != null ? p.away + '–' + p.home : ''));
@@ -1499,8 +1501,28 @@ const mixRgb = (rgb, to, k) => rgb.map((v, i) => v + (to[i] - v) * k);
 
 // Team colours tuned to be visible on the current background; only if the two teams are nearly the same colour (after tuning) does home get a contrasting one.
 // The threshold was 90, which swapped real pairs like UTAH/BOS (84) and CLE/DET (74) on dark backgrounds, where tuning pulls both colours toward white.
+const hueOf = ([r, g, b]) => {
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+  if (mx - mn < 40) return null;                           // grey, black or white: no hue to compare
+  const d = mx - mn, h = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return h * 60;
+};
+const rgbDist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+// two colours a viewer would call "both blue": close in RGB, or the same hue family and not far apart
+function alike(a, b) {
+  const d = rgbDist(a, b);
+  if (d < 50) return true;
+  const ha = hueOf(a), hb = hueOf(b);
+  if (ha == null || hb == null || d >= 110) return false;
+  const dh = Math.abs(ha - hb);
+  return Math.min(dh, 360 - dh) < 28;
+}
+// One colour per team for the whole game screen. The away team keeps its own; the home team keeps its own unless it looks
+// like the away team's, in which case its alternate colour is tried, then a fixed contrasting one.
+const colorMemo = {};
 function teamColors(away, home) {
-  const dark = isDark();
+  const dark = isDark(), key = [away?.color, away?.alt, home?.color, home?.alt, dark].join();
+  if (colorMemo.key === key) return colorMemo.val;
   const tune = c => {
     let rgb = hexRgb(c);
     if (!rgb) return null;
@@ -1509,9 +1531,20 @@ function teamColors(away, home) {
     return rgb;
   };
   const a = tune(away?.color) || (dark ? [255, 110, 110] : [200, 50, 50]);
-  let h = tune(home?.color) || (dark ? [110, 168, 255] : [29, 111, 224]);
-  if (Math.hypot(a[0] - h[0], a[1] - h[1], a[2] - h[2]) < 50) h = dark ? [255, 210, 77] : [224, 123, 0];
-  return { a: rgbHex(a), h: rgbHex(h) };
+  const alt = tune(home?.alt);
+  const cands = [tune(home?.color) || (dark ? [110, 168, 255] : [29, 111, 224]), alt && hueOf(alt) != null ? alt : null].filter(Boolean);
+  const h = cands.find(c => !alike(a, c)) || (dark ? [255, 210, 77] : [224, 123, 0]);
+  colorMemo.key = key; colorMemo.val = { a: rgbHex(a), h: rgbHex(h) };
+  return colorMemo.val;
+}
+// the colour for one team of the open game; anything else (other games' tiles) falls back to its own raw colour
+function colorOf(t) {
+  if (!t) return null;
+  if (state.away && state.home && (t.id === state.away.id || t.id === state.home.id)) {
+    const c = teamColors(state.away, state.home);
+    return t.id === state.away.id ? c.a : c.h;
+  }
+  return t.color || null;
 }
 
 const CW = 480, CX0 = 40, CX1 = 472;                   // chart width and plot area (viewBox units)
@@ -2138,12 +2171,14 @@ function teamTable(T) {
   const head = el('div', 'th');
   head.dataset.team = T.id;
   const ab = el('span', 'ab', T.abbr);
-  if (T.color) ab.style.setProperty('--c', T.color);
+  const tcol = colorOf(T);
+  if (tcol) { ab.style.setProperty('--c', tcol); head.style.setProperty('--c', tcol); }
   const score = teamById(T.id)?.score ?? T.tot.pts;
   head.append(homeMark(T), ab, el('span', 'muted', T.name), el('span', 'pts', String(score)));
 
   const wrap = el('div', 'tw');
   wrap.dataset.t = T.id;
+  if (tcol) wrap.style.setProperty('--c', tcol);
   const tbl = el('table', 'bx');
   const cg = el('colgroup');
   const nc = el('col'); nc.style.width = NAME_W + 'em'; cg.append(nc);
