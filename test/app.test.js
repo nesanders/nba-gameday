@@ -661,7 +661,7 @@ test('home team is marked with "@" on the score header, box headings, strip, car
   await app.settle(() => app.$$('table.bx').length === 2);
   const marks = sel => app.$$(sel + ' .hm').filter(m => m.textContent === '@');
   assert.equal(marks('#score').length, 1);
-  assert.equal(marks('#score')[0].nextSibling.textContent, 'MIA');
+  assert.equal(marks('#score')[0].parentNode.querySelector('.ab').textContent, 'MIA');
   assert.equal(marks('#score')[0].title, 'Home team');
   assert.deepEqual(app.$$('.th').map(h => h.textContent.startsWith('@')), app.$$('.th').map(h => h.querySelector('.ab').textContent === 'MIA'));
   const tile = app.$('#games .g[aria-current=true]');
