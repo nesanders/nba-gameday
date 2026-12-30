@@ -372,7 +372,7 @@ test('settings panel: opens, saves, re-times pending polls, shows usage', async 
   assert.equal(app.$('#settings').hidden, false);
   assert.equal(app.$('#gear').getAttribute('aria-expanded'), 'true');
   const sels = app.$$('#setControls select');
-  assert.equal(sels.length, 4);
+  assert.equal(sels.length, 5);
   assert.equal(sels[0].value, '10');
   app.delays.length = 0;
   sels[2].value = '30'; sels[2].dispatchEvent(new app.window.Event('change'));          // other games: 60s -> 30s

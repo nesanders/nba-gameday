@@ -498,7 +498,7 @@ const store = {
 };
 
 // user-adjustable refresh intervals, in seconds (settings panel)
-const DEFAULTS = { live: 10, box: 60, others: 60, leaders: 300, breaks: true, lite: true, bust: false, follow: ['LAL', 'SA', 'PHI'], gameSort: 'fav' };
+const DEFAULTS = { live: 10, box: 60, others: 60, leaders: 300, breaks: true, lite: true, bust: false, follow: ['LAL', 'SA', 'PHI'], gameSort: 'fav', badge: 'shield' };
 // ESPN team abbreviations (Spurs are SA, Pelicans NO, Knicks NY, Warriors GS, Jazz UTAH, Wizards WSH)
 const TEAMS = ['ATL', 'BOS', 'BKN', 'CHA', 'CHI', 'CLE', 'DAL', 'DEN', 'DET', 'GS', 'HOU', 'IND', 'LAC', 'LAL', 'MEM',
   'MIA', 'MIL', 'MIN', 'NO', 'NY', 'OKC', 'ORL', 'PHI', 'PHX', 'POR', 'SAC', 'SA', 'TOR', 'UTAH', 'WSH'];
@@ -857,18 +857,21 @@ const embLum = h => { const n = parseInt(h.slice(1), 16); return (0.299 * (n >> 
 const embInk = h => (embLum(h) > 0.6 ? '#111' : '#fff');
 // An emblem for team t ({abbr, color, alt}) `h` px tall (0: no size, for nesting inside another SVG). text: put the abbreviation on the stripe (large sizes only).
 function emblem(t, h, text) {
+  const style = settings.badge === 'ring' ? 'ring' : settings.badge === 'none' ? 'none' : 'shield';
+  if (style === 'none') return document.createTextNode('');
   const abbr = /^[A-Z]{2,5}$/.test(t?.abbr || '') ? t.abbr : '';
   const fb = EMB_COLORS[abbr] || '';
   const hex = (v, d) => (/^#?[0-9a-f]{6}$/i.test(v || '') ? '#' + v.replace('#', '').toLowerCase() : d);
   const c = hex(t?.color, fb && '#' + fb.slice(0, 6));
   if (!c) return document.createTextNode('');
   const k0 = hex(t?.alt, fb ? '#' + fb.slice(6) : '#ffffff');
-  const key = [abbr, c, k0, text ? 1 : 0].join();
+  const key = [style, abbr, c, k0, text ? 1 : 0].join();
   let node = emblemCache.get(key);
   if (!node) {
     const k = embDist(k0, c) < 90 ? (embLum(c) > 0.5 ? '#222' : '#ddd') : k0, I = embInk(c), A = embDist(k, c) < 90 ? I : k;
     const g = EMB[abbr] ? EMB[abbr](I, A, c) : '';
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 56"><path d="M4 4h40v28c0 11-10 17-20 20C14 49 4 43 4 32z" fill="' + c + '"/><path d="M4 36h40v8.5H4z" fill="' + k + '"/><g transform="translate(8 4)">' + g + '</g>' +
+    const svg = style === 'ring' ? '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56"><circle cx="28" cy="28" r="26" fill="' + c + '"/><circle cx="28" cy="28" r="21" fill="none" stroke="' + k + '" stroke-width="3"/><path d="M28 7v42M7 28h42" stroke="' + k + '" stroke-width="1.5" opacity=".5"/>' +
+      '<text x="28" y="' + (abbr.length > 3 ? 33 : 34.5) + '" font-family="Arial,sans-serif" font-weight="900" font-size="' + (abbr.length > 3 ? 13 : abbr.length > 2 ? 16 : 20) + '" text-anchor="middle" fill="' + I + '">' + abbr + '</text></svg>' : '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 56"><path d="M4 4h40v28c0 11-10 17-20 20C14 49 4 43 4 32z" fill="' + c + '"/><path d="M4 36h40v8.5H4z" fill="' + k + '"/><g transform="translate(8 4)">' + g + '</g>' +
       (text && abbr ? '<text x="24" y="42.5" text-anchor="middle" font-family="Arial,sans-serif" font-weight="900" font-size="8" fill="' + embInk(k) + '">' + abbr + '</text>' : '') + '</svg>';
     node = document.importNode(new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement, true);
     node.setAttribute('class', 'emb');
@@ -876,7 +879,7 @@ function emblem(t, h, text) {
     emblemCache.set(key, node);
   }
   const out = node.cloneNode(true);
-  if (h) { out.setAttribute('height', h); out.setAttribute('width', Math.round(h * 48 / 56 * 10) / 10); }
+  if (h) { out.setAttribute('height', h); out.setAttribute('width', style === 'ring' ? h : Math.round(h * 48 / 56 * 10) / 10); }
   return out;
 }
 
@@ -1923,12 +1926,12 @@ function courtLayer(full, ac, hc, away, home) {
   }
   return g;
 }
-// team emblems, drawn above the shots at low opacity so one never hides a shot but stays readable under them: in the centre circle (half court) or in each team's paint (full court)
+// team emblems, drawn above the shots at low opacity so one never hides a shot but stays readable under them: in the centre circle (the home team's on the half court, both teams side by side on the full court), never in the paint
 function courtLabels(full, ac, hc, away, home) {
   const g = svgEl('g', { class: 'sh-home' });
   const put = (t, x, y, w, h, op) => { const e = emblem(t, 0); if (!e.setAttribute) return; for (const [k, v] of Object.entries({ x, y, width: w, height: h, style: 'opacity:' + op })) e.setAttribute(k, v); g.append(e); };
   if (!full) put(home, 22.4, 0.4, 5.2, 6, 0.55);
-  else { put(away, 4.3, 19, 10.4, 12, 0.45); put(home, 79.3, 19, 10.4, 12, 0.45); }
+  else { put(away, 41.4, 21.9, 5.2, 6, 0.55); put(home, 47.4, 21.9, 5.2, 6, 0.55); }
   return g;
 }
 
@@ -2928,6 +2931,11 @@ function renderSettings() {
     lab.append(sel);
     box.append(lab);
   }
+  const bl = el('label', null, 'Team badges'), bs = el('select');
+  for (const [v, t] of [['shield', 'Shield'], ['ring', 'Ring'], ['none', 'None']]) bs.append(new Option(t, v));
+  bs.value = settings.badge;
+  bs.onchange = () => { settings.badge = bs.value; saveSettings(); reloadApp(); };   // badges are drawn everywhere: reload with the same URL
+  bl.append(bs); box.append(bl);
   for (const [k, text] of [['breaks', 'Slow down during timeouts & breaks'], ['lite', 'Lightweight play updates'], ['bust', 'Bypass caches (if scores stall)']]) {
     const lab = el('label', 'ck');
     const cb = el('input'); cb.type = 'checkbox'; cb.checked = settings[k];
