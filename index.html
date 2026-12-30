@@ -390,15 +390,15 @@ footer{font-size:11px;color:var(--muted);text-align:center;padding:.5rem 0 1.5re
 </div>
 <main class="wrap">
   <!-- ===== game view ===== -->
-  <section id="gameView" data-tab="plays" data-mode="list">
+  <section id="gameView" data-tab="box" data-mode="list">
     <div id="score" hidden aria-live="polite"></div>
     <p class="status" id="status"></p>
     <div class="gsort seg" id="gsortList" role="group" aria-label="Sort games"></div>
     <div id="gameList"></div>
     <div id="panes">
       <div id="tabs" class="seg" role="tablist">
-        <button data-tab="plays" aria-pressed="true">Play-by-play</button>
-        <button data-tab="box" aria-pressed="false">Box score</button>
+        <button data-tab="plays" aria-pressed="false">Play-by-play</button>
+        <button data-tab="box" aria-pressed="true">Box score</button>
         <button data-tab="flow" aria-pressed="false">Game flow</button>
         <button data-tab="shots" aria-pressed="false">Shots</button>
       </div>
@@ -519,7 +519,7 @@ const sec = k => settings[k] * 1000;
 
 const state = {
   view: 'home',      // 'home' | 'game' | 'leaders'
-  tab: 'plays',      // mobile tab in game view
+  tab: 'box',        // mobile tab in game view (default: box score)
   date: null,        // YYYYMMDD; null = ESPN's "today"
   dayDate: null,     // YYYY-MM-DD reported by ESPN
   games: [],
@@ -3057,7 +3057,7 @@ function setTab(t) {
   writeHash();
 }
 
-// URL: (nothing) home · #v=leaders · #v=season[&s=pg|tg] (+ view state below) · #g=<id> game (#v=game before one is chosen) · #d=YYYYMMDD date · #t=box mobile tab
+// URL: (nothing) home · #v=leaders · #v=season[&s=pg|tg] (+ view state below) · #g=<id> game (#v=game before one is chosen) · #d=YYYYMMDD date · #t=plays|flow|shots tab (box score is the default)
 function writeHash() {
   const q = new URLSearchParams();
   if (state.view === 'leaders' || state.view === 'season' || state.view === 'standings') q.set('v', state.view);
@@ -3065,7 +3065,7 @@ function writeHash() {
   if (state.view === 'game' && !state.gameId) q.set('v', 'game');
   if (state.date) q.set('d', state.date);
   if (state.view === 'game' && state.gameId) q.set('g', state.gameId);
-  if (state.view === 'game' && state.tab !== 'plays') q.set('t', state.tab);
+  if (state.view === 'game' && state.tab !== 'box') q.set('t', state.tab);
   writeViewState(q);
   const h = q.toString();
   history.replaceState(null, '', h ? '#' + h : location.pathname + location.search);
@@ -3156,7 +3156,7 @@ function parseHash() {
   const g = q.get('g');
   return { date: /^\d{8}$/.test(q.get('d') || '') ? q.get('d') : null, g,
     view: ['leaders', 'season', 'standings'].includes(q.get('v')) ? q.get('v') : g || q.get('v') === 'game' ? 'game' : 'home',
-    tab: ['box', 'flow', 'shots'].includes(q.get('t')) ? q.get('t') : 'plays', s: ['pg', 'tg'].includes(q.get('s')) ? q.get('s') : 'avg' };
+    tab: ['plays', 'flow', 'shots'].includes(q.get('t')) ? q.get('t') : 'box', s: ['pg', 'tg'].includes(q.get('s')) ? q.get('s') : 'avg' };
 }
 
 // Apply the URL (page load, or browser Back/Forward)
