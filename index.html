@@ -442,10 +442,11 @@ footer{font-size:11px;color:var(--muted);text-align:center;padding:.5rem 0 1.5re
   <section id="seasonView" hidden>
     <div class="controls">
       <span class="seg" id="seasonTabs" role="tablist">
-        <button data-s="avg" aria-pressed="true">Per game</button>
+        <button data-s="avg" aria-pressed="true">Players</button>
         <button data-s="pg" aria-pressed="false">Player games</button>
         <button data-s="tg" aria-pressed="false">Team games</button>
       </span>
+      <span class="seg" id="seasonSet" role="tablist"></span>
       <select id="seasonTeam" aria-label="Team"></select>
       <input id="seasonFind" type="search" placeholder="Player" aria-label="Find a player" autocomplete="off">
       <label class="ck" id="seasonAllWrap"><input type="checkbox" id="seasonAll"> All players</label>
@@ -2455,6 +2456,8 @@ const SEASON_T = {
 };
 // per-game averages from season totals (all sortable both ways: the players file has everyone)
 const avgOf = k => r => div(r[k], r.gp);
+const SEASON_MINS = { per36: 100, shots: 50, tov: 10 };      // sample sizes needed to rank (tests lower them)
+const per36 = f => r => (r.min >= SEASON_MINS.per36 ? (36 * f(r)) / r.min : null);
 const SEASON_A = {
   gp: { best: -1, v: r => r.gp }, min: { best: -1, v: avgOf('min') }, pts: { best: -1, v: avgOf('pts') },
   reb: { best: -1, v: r => div(r.orb + r.drb, r.gp) }, ast: { best: -1, v: avgOf('ast') }, stl: { best: -1, v: avgOf('stl') },
@@ -2463,10 +2466,20 @@ const SEASON_A = {
   ftp: { best: -1, v: r => (r.fta ? (100 * r.ftm) / r.fta : null) },
   ts: { best: -1, v: r => (r.fga + r.fta ? (100 * r.pts) / (2 * (r.fga + 0.44 * r.fta)) : null) },
   gmsc: { best: -1, v: avgOf('gmsc') }, pm: { best: -1, v: avgOf('pm') },
+  // per 36 minutes (100+ minutes to rank), shooting rates and ratios (50+ shots; AST/TO also needs 10+ turnovers), more per-game counts
+  pts36: { best: -1, v: per36(r => r.pts) }, reb36: { best: -1, v: per36(r => r.orb + r.drb) }, ast36: { best: -1, v: per36(r => r.ast) },
+  stl36: { best: -1, v: per36(r => r.stl) }, blk36: { best: -1, v: per36(r => r.blk) }, tov36: { best: -1, v: per36(r => r.tov) },
+  tpm36: { best: -1, v: per36(r => r.tpm) }, fga36: { best: -1, v: per36(r => r.fga) },
+  efg: { best: -1, v: r => (r.fga >= SEASON_MINS.shots ? (100 * (r.fgm + 0.5 * r.tpm)) / r.fga : null) },
+  tpar: { best: -1, v: r => (r.fga >= SEASON_MINS.shots ? r.tpa / r.fga : null) }, ftr: { best: -1, v: r => (r.fga >= SEASON_MINS.shots ? r.fta / r.fga : null) },
+  atr: { best: -1, v: r => (r.min >= SEASON_MINS.per36 && r.tov >= SEASON_MINS.tov ? r.ast / r.tov : null) },
+  orb: { best: -1, v: avgOf('orb') }, drb: { best: -1, v: avgOf('drb') }, pf: { best: -1, v: avgOf('pf') },
+  fga: { best: -1, v: avgOf('fga') }, tpa: { best: -1, v: avgOf('tpa') }, fta: { best: -1, v: avgOf('fta') },
+  stk: { best: -1, v: r => div(r.stl + r.blk, r.gp) },
 };
 const SEASON_TOP = 50;
 // For the status line: is the end being shown the good one? +1 = lower is better, 0 = neither, otherwise higher is better.
-const SEASON_LOWER_BETTER = { avg: { tov: 1, gp: 0, min: 0 }, pg: { tov: 1, min: 0 }, tg: { opp: 1, drtg: 1, tov: 1, pace: 0 } };
+const SEASON_LOWER_BETTER = { avg: { tov: 1, tov36: 1, gp: 0, min: 0, tpar: 0, ftr: 0, fga36: 0, fga: 0, tpa: 0, fta: 0, pf: 1 }, pg: { tov: 1, min: 0 }, tg: { opp: 1, drtg: 1, tov: 1, pace: 0 } };
 function seasonEnd(tab, sort) {                         // e.g. { dir: 'Highest', verdict: ' (best)' }
   const good = SEASON_LOWER_BETTER[tab][sort.k] ?? -1;
   return { dir: sort.dir < 0 ? 'Highest' : 'Lowest', verdict: good === 0 ? '' : sort.dir === good ? ' (best)' : ' (worst)' };
@@ -2491,7 +2504,7 @@ const SEASON_FILTERS = [
   ['age', 'age', 'Age', [['', 'Any age'], ...AGE_CUTS.map(c => [c[0], c[3]])], 'ap'],
   ['exp', 'exp', 'Experience', [['', 'Any experience'], ...EXP_CUTS.map(c => [c[0], c[3]])], 'ap'],
 ];
-const seasonState = { tab: 'avg', team: '', find: '', all: false, venue: '', role: '', mins: '', pos: '', ht: '', age: '', exp: '', sort: { avg: { k: 'pts', dir: -1 }, pg: { k: 'gmsc', dir: -1 }, tg: { k: 'mar', dir: -1 } } };
+const seasonState = { tab: 'avg', set: 'game', team: '', find: '', all: false, venue: '', role: '', mins: '', pos: '', ht: '', age: '', exp: '', sort: { avg: { k: 'pts', dir: -1 }, pg: { k: 'gmsc', dir: -1 }, tg: { k: 'mar', dir: -1 } } };
 const fmtDay = d => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 const rowObj = (cols, r) => Object.fromEntries(cols.map((c, i) => [c, r[i]]));
 
@@ -2580,7 +2593,7 @@ function renderSeason(d, bio) {
   const sw = $('#seasonTable .stw'), sth = sw && sw.querySelector('th[aria-sort]');       // keep the sorted column on screen
   if (sth && sw.clientWidth) { const need = sth.offsetLeft + sth.offsetWidth - sw.clientWidth + 8; if (need > 0) sw.scrollLeft = need; }
   // say which end of the column is on screen: "Highest 50 of all team games by +/- (best)", "Lowest 50 … by TO (best)"
-  const col = SEASON_COLS[tab].find(c => c[1] === sort.k)?.[0] || sort.k, end = seasonEnd(tab, sort);
+  const col = seasonCols(tab).find(c => c[1] === sort.k)?.[0] || sort.k, end = seasonEnd(tab, sort);
   const kind = tab === 'pg' ? 'player' : 'team';
   const fl = seasonActive(tab).map(f => f[3].find(o => o[0] === seasonState[f[0]])[1].toLowerCase()).join(', ');
   const what = (tab === 'avg' ? rows.length + ' players' + (!seasonState.all && !find ? ' (qualified)' : '') + ' · ' + end.dir.toLowerCase() + ' ' + col + ' first'
@@ -2616,11 +2629,42 @@ const SEASON_COLS = {
     ['STL', 'stl', o => o.stl, 'Steals'], ['BLK', 'blk', o => o.blk, 'Blocks']],
 };
 
+const f2n = v => (v == null || !Number.isFinite(v) ? '' : v.toFixed(2));
+const A_ = (k, f = f1n) => o => f(SEASON_A[k].v(o));
+const P36 = 'per 36 minutes (players with 100+ minutes)';
+// Column sets for the Per game tab: header, metric key, cell, tooltip. `game` is SEASON_COLS.avg.
+const SEASON_SETS = {
+  game: SEASON_COLS.avg,
+  p36: [['GP', 'gp', o => o.gp, 'Games played'], ['MIN', 'min', A_('min'), 'Minutes per game'],
+    ['PTS', 'pts36', A_('pts36'), 'Points ' + P36], ['REB', 'reb36', A_('reb36'), 'Rebounds ' + P36], ['AST', 'ast36', A_('ast36'), 'Assists ' + P36],
+    ['STL', 'stl36', A_('stl36'), 'Steals ' + P36], ['BLK', 'blk36', A_('blk36'), 'Blocks ' + P36], ['TO', 'tov36', A_('tov36'), 'Turnovers ' + P36],
+    ['3PM', 'tpm36', A_('tpm36'), '3-pointers made ' + P36], ['FGA', 'fga36', A_('fga36'), 'Field goal attempts ' + P36]],
+  adv: [['GP', 'gp', o => o.gp, 'Games played'], ['MIN', 'min', A_('min'), 'Minutes per game'],
+    ['TS%', 'ts', A_('ts'), 'True shooting %: PTS / (2 × (FGA + 0.44 × FTA)). Scoring efficiency counting 3-pointers and free throws. Around 57% is league average'],
+    ['eFG%', 'efg', A_('efg'), 'Effective FG %: (FGM + 0.5 × 3PM) / FGA. FG% adjusted for 3-pointers being worth more (50+ shot attempts to rank)'],
+    ['3PAr', 'tpar', A_('tpar', f2n), '3-point attempt rate: 3PA / FGA, the share of shots taken from three (50+ shot attempts to rank)'],
+    ['FTr', 'ftr', A_('ftr', f2n), 'Free throw rate: FTA / FGA, how often a player gets to the line per shot taken (50+ shot attempts to rank)'],
+    ['AST/TO', 'atr', A_('atr', f2n), 'Assist to turnover ratio: assists divided by turnovers. Above 2 is good for a ball handler (100+ minutes and 10+ turnovers to rank)'],
+    ['FGA', 'fga', A_('fga'), 'Field goal attempts per game'], ['3PA', 'tpa', A_('tpa'), '3-point attempts per game'], ['FTA', 'fta', A_('fta'), 'Free throw attempts per game'],
+    ['OREB', 'orb', A_('orb'), 'Offensive rebounds per game'], ['DREB', 'drb', A_('drb'), 'Defensive rebounds per game'],
+    ['STL+BLK', 'stk', A_('stk'), 'Steals plus blocks per game (“stocks”)'], ['PF', 'pf', A_('pf'), 'Personal fouls per game']],
+};
+const SEASON_SET_SORT = { game: 'pts', p36: 'pts36', adv: 'ts' };
+const SEASON_SET_NAMES = [['game', 'Per game'], ['p36', 'Per 36'], ['adv', 'Advanced']];
+const seasonCols = tab => (tab === 'avg' ? SEASON_SETS[seasonState.set] : SEASON_COLS[tab]);
+const seasonSortDefault = tab => (tab === 'avg' ? SEASON_SET_SORT[seasonState.set] : SEASON_TABS[tab].sort);
+// keep the sort on a column the chosen set actually shows
+function fixSeasonSort() {
+  if (seasonState.tab !== 'avg') return;
+  const cur = seasonState.sort.avg;
+  if (!seasonCols('avg').some(c => c[1] === cur.k)) { const k = SEASON_SET_SORT[seasonState.set]; seasonState.sort.avg = { k, dir: SEASON_A[k].best }; }
+}
+
 function seasonTable(tab, vals) {
   const def = SEASON_TABS[tab], sort = seasonState.sort[tab];
   const wrap = el('div', 'stw'), tbl = el('table', 'st'), hr = el('tr');
   hr.append(el('th', null, tab === 'tg' ? 'Team' : 'Player'));
-  for (const [h, k, , title, cls] of SEASON_COLS[tab]) {
+  for (const [h, k, , title, cls] of seasonCols(tab)) {
     const th = el('th', cls || null, h);
     if (title) th.title = title;
     if (k) {
@@ -2651,7 +2695,7 @@ function seasonTable(tab, vals) {
       if (tab === 'avg') first.append(el('span', 'mu', ' ' + o.tm));
     }
     tr.append(first);
-    for (const [, k, cell, , cls] of SEASON_COLS[tab]) tr.append(el('td', [cls, k && k === seasonState.sort[tab].k && 'k'].filter(Boolean).join(' ') || null, String(cell(o))));
+    for (const [, k, cell, , cls] of seasonCols(tab)) tr.append(el('td', [cls, k && k === seasonState.sort[tab].k && 'k'].filter(Boolean).join(' ') || null, String(cell(o))));
     if (tab !== 'avg') {
       tr.title = 'Open ' + o.tm + (o.home ? ' vs ' : ' @ ') + o.op + ', ' + fmtDay(o.day);
       tr.onclick = e => { if (!e.target.closest('a')) openGameOn(o.day, o.gid); };
@@ -2675,6 +2719,14 @@ function syncSeasonControls() {
   $('#seasonTabs').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.s === tab)));
   $('#seasonFind').hidden = tab === 'tg';
   $('#seasonAllWrap').hidden = tab !== 'avg';
+  const setBox = $('#seasonSet');
+  setBox.hidden = tab !== 'avg';
+  if (!setBox.childNodes.length) for (const [k, t] of SEASON_SET_NAMES) {
+    const b = el('button', null, t); b.dataset.k = k;
+    b.onclick = () => { pushNav(); seasonState.set = k; fixSeasonSort(); syncSeasonControls(); writeHash(); loadSeason(); };
+    setBox.append(b);
+  }
+  setBox.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === seasonState.set)));
   const sel = $('#seasonTeam');
   if (!sel.options.length) {
     sel.append(new Option('All teams', ''), new Option('Followed teams', '*'));
@@ -3102,7 +3154,8 @@ function writeViewState(q) {
     if (seasonState.find.trim()) q.set('q', seasonState.find.trim());
     if (seasonState.all && tab === 'avg') q.set('all', '1');
     for (const f of seasonActive(tab)) q.set(f[1], seasonState[f[0]]);
-    if (ss.k !== def.sort) q.set('sort', ss.k);
+    if (tab === 'avg' && seasonState.set !== 'game') q.set('sc', seasonState.set);
+    if (ss.k !== seasonSortDefault(tab)) q.set('sort', ss.k);
     if (ss.dir !== def.metrics[ss.k].best) q.set('dir', ss.dir > 0 ? 'asc' : 'desc');
   }
 }
@@ -3143,7 +3196,8 @@ function readViewState(q, view) {
     seasonState.find = q.get('q') || '';
     seasonState.all = q.get('all') === '1';
     for (const [key, param, , opts] of SEASON_FILTERS) seasonState[key] = opts.some(o => o[0] && o[0] === q.get(param)) ? q.get(param) : '';
-    const k = def.metrics[q.get('sort')] ? q.get('sort') : def.sort;
+    seasonState.set = tab === 'avg' && ['p36', 'adv'].includes(q.get('sc')) ? q.get('sc') : 'game';
+    const wanted = q.get('sort'), k = def.metrics[wanted] && (tab !== 'avg' || seasonCols('avg').some(c => c[1] === wanted)) ? wanted : seasonSortDefault(tab);
     seasonState.sort[tab] = { k, dir: dir ?? def.metrics[k].best };
   }
 }
