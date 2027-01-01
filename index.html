@@ -301,6 +301,13 @@ table.qt{width:100%;table-layout:fixed}                 /* equal quarter columns
 /* season tables */
 #seasonView .controls{gap:.4rem}
 #seasonMore{flex-basis:100%}
+#scCtl{gap:.4rem .7rem}#scCtl label{display:flex;align-items:center;gap:.3rem;font-size:13px}#scCtl select{max-width:46vw}
+#scPlot svg{width:100%;max-width:860px;height:auto;display:block;touch-action:manipulation;cursor:crosshair}
+.sc-grid{stroke:var(--line);stroke-width:1}.sc-axis{stroke:var(--muted);stroke-width:1}.sc-tick{fill:var(--muted);font-size:10px}.sc-title{fill:var(--fg);font-size:11px;font-weight:600}
+.sc-dot{fill:var(--muted);fill-opacity:.5}.sc-dot.fol{fill:var(--accent);fill-opacity:.85}.sc-dot.hl{fill:var(--live);fill-opacity:.95}.sc-dot.sel{stroke:var(--fg);stroke-width:2;fill-opacity:1}
+.sc-lab{fill:var(--fg);font-size:9.5px;pointer-events:none;paint-order:stroke;stroke:var(--bg);stroke-width:3px;stroke-linejoin:round}
+.sc-trend{stroke:var(--accent);stroke-width:1.5;stroke-dasharray:5 4;fill:none;opacity:.8}
+.sc-read{min-height:2.6em;margin:.3rem 0 0;font-size:13px;color:var(--muted)}.sc-read b{color:var(--fg)}.sc-read button{background:none;border:0;padding:0;color:var(--accent);cursor:pointer;font:inherit;text-decoration:underline}
 #seasonMore summary{cursor:pointer;color:var(--muted);font-size:13px;width:max-content;padding:.1rem 0}
 #seasonMore[open] summary,#seasonMore.on summary{color:var(--fg)}
 #seasonFilters{display:flex;flex-wrap:wrap;gap:.4rem;margin:.3rem 0 .1rem}
@@ -451,6 +458,7 @@ footer{font-size:11px;color:var(--muted);text-align:center;padding:.5rem 0 1.5re
         <button data-s="avg" aria-pressed="true">Players</button>
         <button data-s="pg" aria-pressed="false">Player games</button>
         <button data-s="tg" aria-pressed="false">Team games</button>
+        <button data-s="sc" aria-pressed="false">Scatter</button>
       </span>
       <span class="seg" id="seasonSet" role="tablist"></span>
       <span class="seg" id="seasonDist" role="tablist"></span>
@@ -462,6 +470,11 @@ footer{font-size:11px;color:var(--muted);text-align:center;padding:.5rem 0 1.5re
     </div>
     <p class="status" id="seasonStatus"></p>
     <div id="seasonTable"></div>
+    <div id="seasonScatter" hidden>
+      <div class="controls" id="scCtl"></div>
+      <div id="scPlot"></div>
+      <p class="sc-read" id="scRead"></p>
+    </div>
   </section>
 
   <!-- ===== standings view ===== -->
@@ -2512,7 +2525,7 @@ const SEASON_FILTERS = [
   ['age', 'age', 'Age', [['', 'Any age'], ...AGE_CUTS.map(c => [c[0], c[3]])], 'ap'],
   ['exp', 'exp', 'Experience', [['', 'Any experience'], ...EXP_CUTS.map(c => [c[0], c[3]])], 'ap'],
 ];
-const seasonState = { tab: 'avg', set: 'game', dist: 'val', team: '', find: '', all: false, venue: '', role: '', mins: '', pos: '', ht: '', age: '', exp: '', sort: { avg: { k: 'pts', dir: -1 }, pg: { k: 'gmsc', dir: -1 }, tg: { k: 'mar', dir: -1 } } };
+const seasonState = { tab: 'avg', set: 'game', dist: 'val', sl: 'p', sx: '', sy: '', trend: true, team: '', find: '', all: false, venue: '', role: '', mins: '', pos: '', ht: '', age: '', exp: '', sort: { avg: { k: 'pts', dir: -1 }, pg: { k: 'gmsc', dir: -1 }, tg: { k: 'mar', dir: -1 } } };
 const fmtDay = d => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 const rowObj = (cols, r) => Object.fromEntries(cols.map((c, i) => [c, r[i]]));
 
@@ -2530,6 +2543,16 @@ const needsGames = tab => (tab === 'avg' ? ['venue', 'role', 'mins'].some(k => s
 const SEASON_SUMS = ['min', 'pts', 'fgm', 'fga', 'tpm', 'tpa', 'ftm', 'fta', 'orb', 'drb', 'ast', 'stl', 'blk', 'tov', 'pf', 'pm'];   // as SUMS in the builder
 async function loadSeason() {
   if (state.view !== 'season') return;
+  if (seasonState.tab === 'sc') {
+    scDefaults();
+    const name = scNeedsGames() ? 'season-games.json' : 'season-players.json', bioNeed = scNeedsBio();
+    if (!seasonData[name] || (bioNeed && !seasonData['season-bio.json'])) setStatus('#seasonStatus', 'Loading…');
+    try {
+      const [d, bio] = await Promise.all([seasonFile(name), bioNeed ? seasonFile('season-bio.json') : null]);
+      if (state.view === 'season' && seasonState.tab === 'sc') renderScatter(d, bio);
+    } catch (e) { setStatus('#seasonStatus', 'Season data isn’t available yet (' + e.message + ').', true); $('#scPlot').replaceChildren(); }
+    return;
+  }
   const tab = SEASON_TABS[seasonState.tab];
   const name = needsGames(seasonState.tab) ? 'season-games.json' : tab.file;
   if (!seasonData[name] || (needsBio(seasonState.tab) && !seasonData['season-bio.json'])) setStatus('#seasonStatus', 'Loading…');
@@ -2604,6 +2627,159 @@ function seasonDist(pop, keys, mode) {
   return { n: pop.length, has: k => st.has(k), num,
     text: (k, o) => { const r = num(k, o); return r == null ? '' : mode === 'z' ? (r > 0 ? '+' : r < 0 ? '−' : '') + Math.abs(r).toFixed(1) : String(Math.round(r)); },
     fill: (k, o) => { const r = num(k, o); return r == null ? null : mode === 'z' ? Math.max(0, Math.min(100, (r + 2) * 25)) : r; } };
+}
+
+// ---------------------------------------------------------------- season scatter: any two statistics, players or teams
+// Player level uses season-players.json (every Per game / Per 36 / Advanced column, plus age, height, weight, experience from season-bio.json);
+// team level sums the team rows of season-games.json (loaded on demand). Everything is computed in the page; no new data.
+const fmtIn = v => Math.floor(v / 12) + '′' + Math.round(v % 12) + '″';
+const SC_PLAYER = (() => {
+  const L = [['Per game', [['pts', 'Points'], ['reb', 'Rebounds'], ['ast', 'Assists'], ['stl', 'Steals'], ['blk', 'Blocks'], ['tov', 'Turnovers'], ['min', 'Minutes'], ['tpm', '3-pointers made'], ['fgp', 'FG%', 1], ['tpp', '3P%', 1], ['ftp', 'FT%', 1], ['ts', 'TS%', 1], ['gmsc', 'Game Score'], ['pm', 'Plus/minus'], ['gp', 'Games played', 0]]],
+    ['Per 36 minutes', [['pts36', 'Points'], ['reb36', 'Rebounds'], ['ast36', 'Assists'], ['stl36', 'Steals'], ['blk36', 'Blocks'], ['tov36', 'Turnovers'], ['tpm36', '3-pointers made'], ['fga36', 'Shot attempts']]],
+    ['Advanced', [['efg', 'eFG%', 1], ['tpar', '3-point attempt rate', 2], ['ftr', 'Free throw rate', 2], ['atr', 'AST/TO', 2], ['fga', 'FG attempts'], ['tpa', '3-point attempts'], ['fta', 'Free throw attempts'], ['orb', 'Offensive rebounds'], ['drb', 'Defensive rebounds'], ['stk', 'Steals + blocks'], ['pf', 'Fouls']]],
+    ['Bio', [['age', 'Age', 1], ['ht', 'Height', 0, fmtIn], ['wt', 'Weight (lb)', 0], ['exp', 'Years of experience', 0]]]];
+  return L.map(([g, items]) => [g, items.map(([k, label, dg = 1, fmt]) => ({ k, label: (g === 'Per game' && ['pts', 'reb', 'ast', 'stl', 'blk', 'tov', 'min', 'tpm'].includes(k) ? label + ' per game' : g === 'Per 36 minutes' ? label + ' per 36' : label), dg, fmt, bio: g === 'Bio' }))]);
+})();
+const SC_BIO = { age: b => (b[3] ? (Date.now() - Date.parse(b[3])) / 3.15576e10 : null), ht: b => b[1] || null, wt: b => b[2] || null, exp: b => b[4] };
+// team seasons: sums over a team's games; ratings use the opponent's possession inputs carried in each row
+const SC_TEAM = [['Results', [['wpct', 'Win %', 1], ['mar', 'Point margin per game'], ['pts', 'Points per game'], ['opp', 'Points allowed per game']]],
+  ['Ratings', [['ortg', 'Offensive rating'], ['drtg', 'Defensive rating'], ['net', 'Net rating'], ['pace', 'Pace']]],
+  ['Shooting', [['fgp', 'FG%', 1], ['tpp', '3P%', 1], ['ftp', 'FT%', 1], ['efg', 'eFG%', 1], ['ts', 'TS%', 1], ['tpm', '3-pointers made per game'], ['tpa', '3-point attempts per game'], ['fta', 'Free throw attempts per game']]],
+  ['Other', [['reb', 'Rebounds per game'], ['orb', 'Offensive rebounds per game'], ['ast', 'Assists per game'], ['tov', 'Turnovers per game'], ['stl', 'Steals per game'], ['blk', 'Blocks per game'], ['pf', 'Fouls per game'], ['atr', 'AST/TO', 2]]]]
+  .map(([g, items]) => [g, items.map(([k, label, dg = 1]) => ({ k, label, dg, fmt: null, bio: false }))]);
+function scTeams(d) {
+  const a = new Map();
+  for (const r of d.trows) {
+    const o = rowObj(d.tcols, r), t = a.get(o.t) || { t: o.t, gp: 0, w: 0, poss: 0 };
+    t.gp++; if (o.pts > o.opp) t.w++; t.poss += sGamePoss(o);
+    for (const k of ['min', 'pts', 'opp', 'fgm', 'fga', 'tpm', 'tpa', 'ftm', 'fta', 'orb', 'drb', 'ast', 'stl', 'blk', 'tov', 'pf']) t[k] = (t[k] || 0) + o[k];
+    a.set(o.t, t);
+  }
+  const g = (t, k) => t[k] / t.gp;
+  return [...a.values()].map(t => ({ name: d.teams[t.t], tm: d.teams[t.t], v: {
+    wpct: 100 * t.w / t.gp, mar: (t.pts - t.opp) / t.gp, pts: g(t, 'pts'), opp: g(t, 'opp'), ortg: 100 * t.pts / t.poss, drtg: 100 * t.opp / t.poss, net: 100 * (t.pts - t.opp) / t.poss,
+    pace: 48 * t.poss / (t.min / 5), fgp: 100 * t.fgm / t.fga, tpp: 100 * t.tpm / t.tpa, ftp: 100 * t.ftm / t.fta, efg: 100 * (t.fgm + 0.5 * t.tpm) / t.fga, ts: 100 * t.pts / (2 * (t.fga + 0.44 * t.fta)),
+    tpm: g(t, 'tpm'), tpa: g(t, 'tpa'), fta: g(t, 'fta'), reb: (t.orb + t.drb) / t.gp, orb: g(t, 'orb'), ast: g(t, 'ast'), tov: g(t, 'tov'), stl: g(t, 'stl'), blk: g(t, 'blk'), pf: g(t, 'pf'), atr: t.ast / t.tov } }));
+}
+const scCatalog = () => (seasonState.sl === 't' ? SC_TEAM : SC_PLAYER);
+const scStat = k => scCatalog().flatMap(g => g[1]).find(x => x.k === k);
+function scDefaults() {
+  const t = seasonState.sl === 't', ok = k => k && scStat(k);
+  if (!ok(seasonState.sx)) seasonState.sx = t ? 'drtg' : 'pts';
+  if (!ok(seasonState.sy)) seasonState.sy = t ? 'ortg' : 'ts';
+}
+const scNeedsBio = () => seasonState.sl === 'p' && [seasonState.sx, seasonState.sy].some(k => SC_BIO[k]);
+const scNeedsGames = () => seasonState.sl === 't';
+let scSel = null;                                               // selected point id (name + team)
+
+function niceTicks(lo, hi, n = 5) {
+  if (!(hi > lo)) { hi = lo + 1; }
+  const raw = (hi - lo) / n, mag = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / mag, step = (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * mag, out = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toPrecision(12));
+  return { ticks: out, step };
+}
+function scPoints(d, bio) {
+  const X = scStat(seasonState.sx), Y = scStat(seasonState.sy), players = seasonState.sl === 'p';
+  let base;
+  if (!players) base = scTeams(d);
+  else {
+    const rows = (d.pcols ? aggregatePlayers(d, () => true).rows : d.rows.map(r => rowObj(d.cols, r)));
+    const src = d.pcols ? { teams: d.teams, players: d.players, teamGames: d.teams.map((_, t) => d.trows.filter(r => r[1] === t).length) } : d;
+    base = rows.filter(o => seasonState.all || (o.gpAll ?? o.gp) >= 0.7 * src.teamGames[o.t]).map(o => {
+      const id = src.players[o.p][0], b = bio?.players?.[id], val = k => (SC_BIO[k] ? (b ? SC_BIO[k](b) : null) : SEASON_A[k].v(o));
+      return { name: src.players[o.p][1], tm: src.teams[o.t], id, v: { [X.k]: val(X.k), [Y.k]: val(Y.k) } };
+    });
+  }
+  return base.map(o => ({ ...o, x: o.v[X.k], y: o.v[Y.k] })).filter(o => Number.isFinite(o.x) && Number.isFinite(o.y));
+}
+function renderScatter(d, bio) {
+  scDefaults();
+  const X = scStat(seasonState.sx), Y = scStat(seasonState.sy), pts = scPoints(d, bio), players = seasonState.sl === 'p';
+  const plot = $('#scPlot'), read = $('#scRead');
+  if (pts.length < 3) { plot.replaceChildren(el('p', 'muted', 'Not enough data for this pair yet.')); setStatus('#seasonStatus', ''); read.textContent = ''; return; }
+  const W = 640, H = 430, L = 58, R = 14, T = 12, B = 46;
+  let x0 = Math.min(...pts.map(p => p.x)), x1 = Math.max(...pts.map(p => p.x)), y0 = Math.min(...pts.map(p => p.y)), y1 = Math.max(...pts.map(p => p.y));
+  const padX = (x1 - x0 || 1) * 0.05, padY = (y1 - y0 || 1) * 0.06;
+  x0 -= padX; x1 += padX; y0 -= padY; y1 += padY;
+  const sx = v => L + (W - L - R) * (v - x0) / (x1 - x0), sy = v => T + (H - T - B) * (1 - (v - y0) / (y1 - y0));
+  const fmtX = v => (X.fmt ? X.fmt(v) : v.toFixed(X.dg ?? 1)), fmtY = v => (Y.fmt ? Y.fmt(v) : v.toFixed(Y.dg ?? 1));
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': Y.label + ' against ' + X.label });
+  const tx = niceTicks(x0, x1, 6), ty = niceTicks(y0, y1, 6), tdp = step => Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
+  for (const v of tx.ticks) svg.append(svgEl('line', { class: 'sc-grid', x1: sx(v), x2: sx(v), y1: T, y2: H - B }), svgEl('text', { class: 'sc-tick', x: sx(v), y: H - B + 14, 'text-anchor': 'middle' }, X.fmt ? X.fmt(v) : v.toFixed(Math.min(2, tdp(tx.step)))));
+  for (const v of ty.ticks) svg.append(svgEl('line', { class: 'sc-grid', x1: L, x2: W - R, y1: sy(v), y2: sy(v) }), svgEl('text', { class: 'sc-tick', x: L - 6, y: sy(v) + 3, 'text-anchor': 'end' }, Y.fmt ? Y.fmt(v) : v.toFixed(Math.min(2, tdp(ty.step)))));
+  svg.append(svgEl('line', { class: 'sc-axis', x1: L, x2: W - R, y1: H - B, y2: H - B }), svgEl('line', { class: 'sc-axis', x1: L, x2: L, y1: T, y2: H - B }),
+    svgEl('text', { class: 'sc-title', x: (L + W - R) / 2, y: H - 8, 'text-anchor': 'middle' }, X.label),
+    svgEl('text', { class: 'sc-title', x: 14, y: (T + H - B) / 2, 'text-anchor': 'middle', transform: `rotate(-90 14 ${(T + H - B) / 2})` }, Y.label));
+  // least-squares trend and correlation
+  const n = pts.length, mx = pts.reduce((a, p) => a + p.x, 0) / n, my = pts.reduce((a, p) => a + p.y, 0) / n;
+  let sxx = 0, syy = 0, sxy = 0;
+  for (const p of pts) { sxx += (p.x - mx) ** 2; syy += (p.y - my) ** 2; sxy += (p.x - mx) * (p.y - my); }
+  const r = sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : 0, slope = sxx > 0 ? sxy / sxx : 0, icpt = my - slope * mx;
+  if (seasonState.trend && sxx > 0) {
+    const xa = x0 + padX, xb = x1 - padX, clampY = v => Math.max(y0, Math.min(y1, v));
+    svg.append(svgEl('line', { class: 'sc-trend', x1: sx(xa), y1: sy(clampY(icpt + slope * xa)), x2: sx(xb), y2: sy(clampY(icpt + slope * xb)) }));
+  }
+  const hl = p => (seasonState.team === '*' ? followed(p.tm) : seasonState.team && p.tm === seasonState.team);
+  const fol = p => followed(p.tm), rad = players ? 3.6 : 5;
+  const dots = pts.map(p => ({ p, el: svgEl('circle', { class: 'sc-dot' + (hl(p) ? ' hl' : fol(p) ? ' fol' : ''), cx: sx(p.x).toFixed(1), cy: sy(p.y).toFixed(1), r: rad }) }));
+  // draw the highlighted and followed ones last so they sit on top
+  dots.sort((a, b) => (hl(a.p) ? 2 : fol(a.p) ? 1 : 0) - (hl(b.p) ? 2 : fol(b.p) ? 1 : 0)).forEach(o => svg.append(o.el));
+  // labels: highlighted teams, plus the points furthest from the centre; greedy, skipping any that would overlap
+  const sdx = Math.sqrt(sxx / n) || 1, sdy = Math.sqrt(syy / n) || 1, key = p => Math.hypot((p.x - mx) / sdx, (p.y - my) / sdy);
+  const want = players ? [...pts.filter(hl), ...pts.filter(p => !hl(p)).sort((a, b) => key(b) - key(a))].slice(0, Math.max(10, pts.filter(hl).length)) : pts.slice().sort((a, b) => (hl(b) - hl(a)) || key(b) - key(a));
+  const boxes = [], shortName = p => (players ? p.name.replace(/^(\S)\S*\s+/, '$1. ') : p.name);
+  for (const p of want) {
+    const txt = shortName(p), w = txt.length * 5.2 + 4, px = sx(p.x), py = sy(p.y), right = px + rad + 3 + w < W - R, bx = right ? px + rad + 3 : px - rad - 3 - w, by = py - 6;
+    if (bx < L || by < T || boxes.some(b => bx < b[0] + b[2] && bx + w > b[0] && by < b[1] + b[3] && by + 12 > b[1])) continue;
+    boxes.push([bx, by, w, 12]);
+    svg.append(svgEl('text', { class: 'sc-lab', x: right ? bx : bx + w, y: py + 3, 'text-anchor': right ? 'start' : 'end' }, txt));
+  }
+  const selOf = () => pts.find(p => p.name + '|' + p.tm === scSel);
+  const showSel = () => {
+    const p = selOf();
+    dots.forEach(o => o.el.classList.toggle('sel', o.p === p));
+    read.replaceChildren();
+    if (!p) { read.append(el('span', null, 'Tap or hover a point.')); return; }
+    const nm = players ? el('button', null, p.name) : el('b', null, p.name);
+    if (players) nm.onclick = () => openPlayer({ id: p.id, name: p.name, tm: p.tm });
+    read.append(nm, ' · ' + p.tm + ' — ' + X.label + ' ', el('b', null, fmtX(p.x)), ' · ' + Y.label + ' ', el('b', null, fmtY(p.y)));
+  };
+  const nearest = e => {
+    const b = svg.getBoundingClientRect(), px = ((e.clientX - b.left) / b.width) * W, py = ((e.clientY - b.top) / b.height) * H;
+    let best = null, bd = 16 * 16;
+    for (const p of pts) { const dd = (sx(p.x) - px) ** 2 + (sy(p.y) - py) ** 2; if (dd < bd) { bd = dd; best = p; } }
+    return best;
+  };
+  svg.addEventListener('pointermove', e => { if (e.pointerType === 'touch') return; const p = nearest(e); if (p && p.name + '|' + p.tm !== scSel) { scSel = p.name + '|' + p.tm; showSel(); } });
+  svg.addEventListener('pointerdown', e => { const p = nearest(e); scSel = p ? p.name + '|' + p.tm : null; showSel(); });
+  plot.replaceChildren(svg);
+  showSel();
+  const hi = seasonState.team ? (seasonState.team === '*' ? 'followed teams' : seasonState.team) + ' highlighted · ' : '';
+  setStatus('#seasonStatus', (d.through ? 'Regular season through ' + fmtDay(d.through) + ' · ' : '') + n + (players ? ' players' + (seasonState.all ? '' : ' (qualified)') : ' teams') + ' · ' + hi + 'r = ' + r.toFixed(2).replace('-', '−') + (seasonState.trend ? ' · dashed line: least-squares trend (' + Y.label + ' ' + (slope >= 0 ? '+' : '−') + Math.abs(slope).toPrecision(2) + ' per 1 ' + X.label.toLowerCase() + ')' : ''));
+}
+function syncScatterControls() {
+  const box = $('#scCtl');
+  scDefaults();
+  box.replaceChildren();
+  const seg = el('span', 'seg');
+  for (const [k, t] of [['p', 'Players'], ['t', 'Teams']]) {
+    const b = el('button', null, t); b.setAttribute('aria-pressed', String(seasonState.sl === k));
+    b.onclick = () => { if (seasonState.sl === k) return; pushNav(); seasonState.sl = k; seasonState.sx = seasonState.sy = ''; scSel = null; syncSeasonControls(); writeHash(); loadSeason(); };
+    seg.append(b);
+  }
+  const pick = (which, label) => {
+    const sel = el('select'); sel.setAttribute('aria-label', label);
+    for (const [g, items] of scCatalog()) { const og = document.createElement('optgroup'); og.label = g; for (const it of items) og.append(new Option(it.label, it.k)); sel.append(og); }
+    sel.value = seasonState[which];
+    sel.onchange = () => { seasonState[which] = sel.value; scSel = null; writeHash(); loadSeason(); };
+    const lab = el('label', null, label); lab.append(sel); return lab;
+  };
+  const swap = el('button', null, '⇄'); swap.title = 'Swap axes'; swap.setAttribute('aria-label', 'Swap axes');
+  swap.onclick = () => { [seasonState.sx, seasonState.sy] = [seasonState.sy, seasonState.sx]; writeHash(); syncScatterControls(); loadSeason(); };
+  const tl = el('label', 'ck'), tc = el('input'); tc.type = 'checkbox'; tc.checked = seasonState.trend;
+  tc.onchange = () => { seasonState.trend = tc.checked; writeHash(); loadSeason(); };
+  tl.append(tc, document.createTextNode('Trend line'));
+  box.append(seg, pick('sx', 'X'), swap, pick('sy', 'Y'), tl);
 }
 
 function renderSeason(d, bio) {
@@ -2768,8 +2944,13 @@ function openGameOn(day, id) {
 function syncSeasonControls() {
   const tab = seasonState.tab;
   $('#seasonTabs').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.s === tab)));
-  $('#seasonFind').hidden = tab === 'tg';
-  $('#seasonAllWrap').hidden = tab !== 'avg';
+  const sc = tab === 'sc';
+  $('#seasonFind').hidden = tab === 'tg' || sc;
+  $('#seasonAllWrap').hidden = !(tab === 'avg' || (sc && seasonState.sl === 'p'));
+  $('#seasonTable').hidden = sc; $('#seasonScatter').hidden = !sc; $('#seasonMore').hidden = sc;
+  $('#seasonTeam').setAttribute('aria-label', sc ? 'Highlight team' : 'Team');
+  $('#seasonView button.help').hidden = sc;
+  if (sc) syncScatterControls();
   const setBox = $('#seasonSet');
   setBox.hidden = tab !== 'avg';
   if (!setBox.childNodes.length) for (const [k, t] of SEASON_SET_NAMES) {
@@ -2801,8 +2982,8 @@ function syncSeasonControls() {
     sel.onchange = () => { seasonState[key] = sel.value; syncSeasonControls(); writeHash(); loadSeason(); };
     box.append(sel);
   }
-  for (const sel of box.children) { const f = SEASON_FILTERS.find(x => x[0] === sel.dataset.f); sel.hidden = !f[4].includes(tab[0]); sel.value = seasonState[f[0]]; }
-  const n = seasonActive(tab).length;
+  for (const sel of box.children) { const f = SEASON_FILTERS.find(x => x[0] === sel.dataset.f); sel.hidden = !f[4].includes(tab[0]) || sc; sel.value = seasonState[f[0]]; }
+  const n = sc ? 0 : seasonActive(tab).length;
   $('#seasonN').textContent = n ? ' (' + n + ')' : '';
   $('#seasonMore').classList.toggle('on', n > 0);
 }
@@ -3223,7 +3404,18 @@ function writeViewState(q) {
   }
   if (state.view === 'standings' && standState.mode === 'div') q.set('sm', 'div');
   if (state.view === 'season') {
-    const tab = seasonState.tab, def = SEASON_TABS[tab], ss = seasonState.sort[tab];
+    const tab = seasonState.tab;
+    if (tab === 'sc') {
+      if (seasonState.team) q.set('team', seasonState.team === '*' ? 'followed' : seasonState.team);
+      if (seasonState.all && seasonState.sl === 'p') q.set('all', '1');
+      if (seasonState.sl === 't') q.set('sl', 't');
+      const t = seasonState.sl === 't';
+      if (seasonState.sx && seasonState.sx !== (t ? 'drtg' : 'pts')) q.set('sx', seasonState.sx);
+      if (seasonState.sy && seasonState.sy !== (t ? 'ortg' : 'ts')) q.set('sy', seasonState.sy);
+      if (!seasonState.trend) q.set('tl', '0');
+      return;
+    }
+    const def = SEASON_TABS[tab], ss = seasonState.sort[tab];
     if (seasonState.team) q.set('team', seasonState.team === '*' ? 'followed' : seasonState.team);
     if (seasonState.find.trim()) q.set('q', seasonState.find.trim());
     if (seasonState.all && tab === 'avg') q.set('all', '1');
@@ -3268,6 +3460,15 @@ function readViewState(q, view) {
   } else if (view === 'season') {
     const tab = seasonState.tab, def = SEASON_TABS[tab], t = q.get('team');
     seasonState.team = t === 'followed' ? '*' : TEAMS.includes(t) ? t : '';
+    if (tab === 'sc') {
+      seasonState.all = q.get('all') === '1';
+      seasonState.sl = q.get('sl') === 't' ? 't' : 'p';
+      seasonState.sx = scStat(q.get('sx')) ? q.get('sx') : '';
+      seasonState.sy = scStat(q.get('sy')) ? q.get('sy') : '';
+      seasonState.trend = q.get('tl') !== '0';
+      scSel = null;
+      return;
+    }
     seasonState.find = q.get('q') || '';
     seasonState.all = q.get('all') === '1';
     for (const [key, param, , opts] of SEASON_FILTERS) seasonState[key] = opts.some(o => o[0] && o[0] === q.get(param)) ? q.get(param) : '';
@@ -3286,7 +3487,7 @@ function parseHash() {
   const g = q.get('g');
   return { date: /^\d{8}$/.test(q.get('d') || '') ? q.get('d') : null, g,
     view: ['leaders', 'season', 'standings'].includes(q.get('v')) ? q.get('v') : g || q.get('v') === 'game' ? 'game' : 'home',
-    tab: ['plays', 'flow', 'shots'].includes(q.get('t')) ? q.get('t') : 'box', s: ['pg', 'tg'].includes(q.get('s')) ? q.get('s') : 'avg' };
+    tab: ['plays', 'flow', 'shots'].includes(q.get('t')) ? q.get('t') : 'box', s: ['pg', 'tg', 'sc'].includes(q.get('s')) ? q.get('s') : 'avg' };
 }
 
 // Apply the URL (page load, or browser Back/Forward)
