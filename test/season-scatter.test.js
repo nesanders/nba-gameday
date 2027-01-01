@@ -86,3 +86,32 @@ test('pointing at a point reads out its values; a player opens the card; highlig
   await ready(teamSel);
   assert.equal(teamSel.window.location.hash, '#v=season&s=sc');
 });
+
+test('clicking a point writes its full name on the chart; clicking again removes it; Clear labels and changing a statistic reset', async () => {
+  const app = await boot({ hash: '#v=season&s=sc&all=1', routes: routes() });
+  await ready(app);
+  app.window.SVGElement.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, width: 640, height: 430 });
+  const click = i => { const c = app.$$('#scPlot circle.sc-dot')[i]; app.$('#scPlot svg').dispatchEvent(new app.window.MouseEvent('pointerdown', { clientX: +c.getAttribute('cx'), clientY: +c.getAttribute('cy'), bubbles: true })); };
+  assert.equal(app.$$('#scPlot .sc-pin').length, 0);
+  const dots = app.$$('#scPlot circle.sc-dot');
+  click(3);
+  const first = app.$$('#scPlot .sc-pin');
+  assert.equal(first.length, 1);
+  assert.ok(first[0].textContent.includes(' '), 'full name, not the initial form: ' + first[0].textContent);
+  assert.equal(app.$$('#scPlot circle.sc-dot.pin').length, 1);
+  click(10);
+  assert.equal(app.$$('#scPlot .sc-pin').length, 2, 'annotations accumulate');
+  assert.match(app.$('#scRead').textContent, /Clear labels \(2\)/);
+  const names = app.$$('#scPlot .sc-pin').map(t => t.textContent);
+  assert.equal(new Set(names).size, 2);
+  click(3);                                                                                  // the same point again removes its label
+  assert.equal(app.$$('#scPlot .sc-pin').length, 1);
+  app.$('#scRead .sc-clear').click();
+  assert.equal(app.$$('#scPlot .sc-pin').length, 0);
+  click(5);
+  assert.equal(app.$$('#scPlot .sc-pin').length, 1);
+  const sel = app.$$('#scCtl select')[0]; sel.value = 'ast'; sel.dispatchEvent(new app.window.Event('change'));
+  await app.settle(() => /sx=ast/.test(app.window.location.hash) && app.$$('#scPlot circle.sc-dot').length > 0);
+  assert.equal(app.$$('#scPlot .sc-pin').length, 0, 'labels do not carry over to a different chart');
+  assert.ok(dots.length > 10);
+});
