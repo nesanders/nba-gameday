@@ -164,6 +164,10 @@ th[title]{-webkit-touch-callout:none}
 .pst div{padding:.25rem 0;border-bottom:1px solid var(--line);text-align:center}
 .pst b{display:block;font-size:14px;font-weight:600}
 .pst span{font-size:11px;color:var(--muted)}
+.pcard .psec{margin:.7rem 0 .2rem;font-size:11px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.pcard .pnote{margin:0 0 .7rem;font-size:11.5px;color:var(--muted)}
+.pcard u{display:block;text-decoration:none;font-size:10.5px;color:var(--muted);line-height:1.2}
+.pcard i.pbar{display:block;height:3px;border-radius:2px;margin:3px .35rem 0;background:linear-gradient(90deg,var(--accent) var(--p),var(--line) var(--p))}
 .pcard .pfoot{display:flex;justify-content:space-between;gap:.6rem;font-size:12px;color:var(--muted)}
 .pcard .pfoot a{white-space:nowrap}
 a.pl{cursor:pointer}
@@ -2574,6 +2578,7 @@ function aggregatePlayers(g, keep) {
 // Distribution view of the Players table: each value as its percentile (or z-score) among the qualified players that pass the game
 // and player filters (not the team or name search, so a team's rows are still ranked against the league). Mid-rank percentiles, so ties
 // share a value and the league median is 50. Turnovers and fouls are inverted (99 = fewest) so a higher percentile always reads as better.
+const ordinal = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10 > 3 ? 0 : n % 10]);
 const DIST_SKIP = { gp: 1 };
 const DIST_INVERT = Object.fromEntries(Object.entries(SEASON_LOWER_BETTER.avg).filter(([, v]) => v === 1).map(([k]) => [k, 1]));
 function seasonDist(pop, keys, mode) {
@@ -2848,21 +2853,36 @@ async function openPlayer(p, push = true) {
   parts.forEach((x, k) => { if (k) bioP.append(' · '); bioP.append(x); });
   body.append(h, bioP);
   if (row) {
-    const cols = SEASON_COLS.avg, tiles = el('div', 'pt3'), grid = el('div', 'pst');
-    const qual = d.rows.map(x => rowObj(d.cols, x)).filter(o => o.gp >= 0.7 * d.teamGames[o.t]);
+    const cols = SEASON_COLS.avg, tiles = el('div', 'pt3');
+    const qual = d.rows.map(x => rowObj(d.cols, x)).filter(o => o.gp >= 0.7 * d.teamGames[o.t]), isQ = qual.some(o => o.p === row.p);
+    // percentile among all qualified players (mid-rank, inverted for turnovers and fouls), only for qualified players
+    const sets = { game: cols.filter(x => !['pts', 'reb', 'ast', 'ts'].includes(x[1])), p36: SEASON_SETS.p36.filter(x => !['gp', 'min'].includes(x[1])), adv: SEASON_SETS.adv.filter(x => !['gp', 'min'].includes(x[1])) };
+    const dist = isQ ? seasonDist(qual, [...new Set(Object.values(sets).flat().map(x => x[1]).concat(['pts', 'reb', 'ast']))], 'pct') : null;
+    const pctOf = k => { const r = dist && dist.has(k) ? dist.num(k, row) : null; return r == null ? null : Math.round(r); };
+    const pctEl = k => { const v = pctOf(k); if (v == null) return []; const u = el('u', null, ordinal(v)), bar = el('i', 'pbar'); bar.style.setProperty('--p', v + '%'); return [u, bar]; };
     for (const k of ['pts', 'reb', 'ast']) {
       const c = cols.find(x => x[1] === k), v = SEASON_A[k].v(row), t = el('div');
       t.append(el('b', null, c[2](row)), el('span', null, c[0]));
-      if (qual.some(o => o.p === row.p)) t.append(el('i', null, '#' + (1 + qual.filter(o => SEASON_A[k].v(o) > v).length)));
+      if (isQ) t.append(el('i', null, '#' + (1 + qual.filter(o => SEASON_A[k].v(o) > v).length)));
+      t.append(...pctEl(k));
       tiles.append(t);
     }
-    for (const c of cols.filter(x => !['pts', 'reb', 'ast'].includes(x[1]))) {
-      const cell = el('div'), v = c[2](row);
-      if (c[3]) cell.title = c[3];
-      cell.append(el('b', null, v === '' ? '–' : v), el('span', null, c[0]));
-      grid.append(cell);
-    }
-    body.append(tiles, grid);
+    body.append(tiles);
+    const grid = (title, list, note) => {
+      const g = el('div', 'pst');
+      for (const c of list) {
+        const cell = el('div'), v = c[2](row);
+        cell.title = (c[3] || '') + (pctOf(c[1]) != null ? ' · ' + ordinal(pctOf(c[1])) + ' percentile among qualified players' + (DIST_INVERT[c[1]] ? ' (inverted: higher means fewer)' : '') : '');
+        cell.append(el('b', null, v === '' ? '–' : v), el('span', null, c[0]), ...pctEl(c[1]));
+        g.append(cell);
+      }
+      body.append(el('h3', 'psec', title), g);
+    };
+    grid('Per game', sets.game);
+    grid('Per 36 minutes', sets.p36);
+    grid('Advanced', sets.adv);
+    if (dist) body.append(el('p', 'pnote', 'Percentiles: vs. ' + dist.n + ' qualified players (70% of team games). ' + ordinal(50) + ' is the median.'));
+    else body.append(el('p', 'pnote', 'Percentiles appear once a player has played 70% of the team’s games.'));
   } else body.append(el('p', 'muted', pl.status === 'rejected' ? 'Season stats aren’t available right now.' : 'No season stats yet.'));
   const foot = el('div', 'pfoot'), a = el('a', null, 'Basketball Reference ↗');
   a.href = bbref(me.name); a.target = '_blank'; a.rel = 'noopener noreferrer';

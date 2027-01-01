@@ -112,3 +112,47 @@ test('a modified click still follows the link; no season data or no bio degrades
   assert.equal(app.$('#pName').textContent, ath.displayName);
   assert.match(app.$('.pfoot a').href, /basketball-reference\.com/);
 });
+
+// ---------------------------------------------------------------- percentiles and advanced stats on the card
+const midrank = (vals, x) => (100 * (vals.filter(v => v < x).length + vals.filter(v => v <= x).length)) / (2 * vals.length);
+const ord = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10 > 3 ? 0 : n % 10]);
+const cellOf = (app, label, nth = 0) => [...app.$$('#pBody .pt3 > div, #pBody .pst > div')].filter(d => d.querySelector('span').textContent === label)[nth];
+
+test('the card shows percentiles next to the averages, plus per-36 and advanced sections', async () => {
+  const app = await boot({ hash: '#g=401910029', routes: routes() });
+  await app.settle(() => app.$$('table.bx tbody a').length > 0);
+  await open(app);
+  assert.deepEqual([...app.$$('#pBody .psec')].map(h => h.textContent), ['Per game', 'Per 36 minutes', 'Advanced']);
+  const me = rows.filter(o => S.players[o.p][0] === ath.id);                   // one game each in the fixture data
+  const pts = rows.map(o => o.pts), mypts = me[0].pts;
+  assert.equal(cellOf(app, 'PTS').querySelector('u').textContent, ord(Math.round(midrank(pts, mypts))));
+  assert.match(cellOf(app, 'PTS').querySelector('i.pbar').getAttribute('style'), /--p:\s*\d+%/);
+  assert.equal(cellOf(app, 'PTS').querySelector('i:not(.pbar)').textContent.startsWith('#'), true, 'league rank stays');
+  // inverted: fewest turnovers is the high percentile
+  const tov = rows.map(o => o.tov);
+  assert.equal(cellOf(app, 'TO').querySelector('u').textContent, ord(Math.round(100 - midrank(tov, me[0].tov))));
+  // advanced: TS% as a percentile of everyone with shots
+  const ts = o => (o.fga + o.fta ? (100 * o.pts) / (2 * (o.fga + 0.44 * o.fta)) : null);
+  const tsVals = rows.map(ts).filter(v => v != null);
+  if (ts(me[0]) != null) {
+    assert.equal(cellOf(app, 'TS%').querySelector('b').textContent, ts(me[0]).toFixed(1));
+    assert.equal(cellOf(app, 'TS%').querySelector('u').textContent, ord(Math.round(midrank(tsVals, ts(me[0])))));
+  }
+  assert.ok(cellOf(app, 'AST/TO'), 'advanced section has AST/TO');
+  assert.match(app.$('.pnote').textContent, new RegExp('vs\\. ' + rows.length + ' qualified players'));
+  assert.equal(cellOf(app, 'GP').querySelector('u'), null, 'games played has no percentile');
+  assert.match(cellOf(app, 'TS%').title, /percentile among qualified players/);
+});
+
+test('a player who has not played 70% of the team’s games gets values but no rank or percentiles', async () => {
+  const players = JSON.parse(JSON.stringify(files['season-players.json']));
+  players.teamGames = players.teamGames.map(() => 50);
+  const app = await boot({ hash: '#g=401910029', routes: routes({ 'data:season-players.json': players }) });
+  await app.settle(() => app.$$('table.bx tbody a').length > 0);
+  await open(app);
+  assert.equal(app.$$('#pBody u').length, 0);
+  assert.equal(app.$$('#pBody i.pbar').length, 0);
+  assert.equal(tile(app, 'PTS').querySelector('i'), null);
+  assert.match(app.$('.pnote').textContent, /once a player has played 70%/);
+  assert.ok(cellOf(app, 'TS%').querySelector('b').textContent.length > 0, 'still shows the value');
+});
