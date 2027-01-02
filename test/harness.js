@@ -19,6 +19,8 @@ export function defaultRoutes() {
   return r;
 }
 
+export const DEFAULT_INDEX = { v: 1, current: 2027, seasons: [{ year: 2027, label: '2026-27', through: null, games: 0, players: 0, updated: '2026-11-23' }] };
+
 // Returned by a route function: the request never completes (until the page aborts it)
 export const HANG = Symbol('hang');
 
@@ -26,7 +28,7 @@ export const HANG = Symbol('hang');
 const routeKey = url => {
   const u = new URL(url, 'https://nsanders.me/nba-gameday/');
   if (u.hostname === 'nsanders.me' && u.pathname.replace(/index\.html$/, '') === '/nba-gameday/') return 'page';      // the page's own HTML
-  if (u.hostname === 'nsanders.me' && u.pathname.includes('/data/')) return 'data:' + u.pathname.split('/data/')[1];
+  if (u.hostname === 'nsanders.me' && u.pathname.includes('/data/')) return 'data:' + u.pathname.split('/data/')[1].replace(/^2027\//, '');   // season folders: 2027 (the current one) keeps the short keys, others are `data:<year>/<file>`
   const core = u.pathname.match(/\/events\/(\d+)\/competitions\/\d+\/(plays|status)$/);
   if (core) return 'core:' + core[2] + ':' + core[1];
   if (u.pathname.endsWith('/standings')) return 'standings' + (u.searchParams.get('level') ? ':' + u.searchParams.get('level') : '');
@@ -78,6 +80,7 @@ export async function boot({ hash = '#g=401910030', routes = defaultRoutes(), st
         }
         calls.push({ key, opts, url: String(url) });
         let name = routes[key];
+        if (key === 'data:seasons.json' && name === undefined) name = DEFAULT_INDEX;
         // a route may be a function (URL, fetch options) -> fixture name | body | HANG, to simulate stale or hung responses
         if (typeof name === 'function') name = name(new URL(String(url), 'https://nsanders.me/'), opts);
         if (name === HANG) return new Promise((_, rej) => opts?.signal?.addEventListener('abort', () => rej(new Error('aborted'))));

@@ -57,8 +57,8 @@ test('builder: the small file keeps exactly the first n at both ends of every co
 });
 
 test('real season data: the stored rows give the page the same first 50 as the full data, for every column and direction', () => {
-  const full = JSON.parse(readFileSync(new URL('../data/season-games.json', import.meta.url), 'utf8'));
-  const best = JSON.parse(readFileSync(new URL('../data/season-best.json', import.meta.url), 'utf8'));
+  const full = JSON.parse(readFileSync(new URL('../data/2027/season-games.json', import.meta.url), 'utf8'));
+  const best = JSON.parse(readFileSync(new URL('../data/2027/season-best.json', import.meta.url), 'utf8'));
   assert.equal(best.format, 2, 'season-best.json is in the both-ends format (the nightly build regenerates it)');
   const keyOf = (d, r, kind) => (kind === 'p' ? d.players[r[1]][0] + '|' : '') + d.games[r[0]][0] + '|' + r.slice(kind === 'p' ? 2 : 1).join(',');
   for (const [kind, rowsKey, cols, metrics] of [['p', 'rows', PCOLS, PMETRICS], ['t', 'trows', TCOLS, TMETRICS]]) {
@@ -121,7 +121,7 @@ test('season tab: per-game leaders, qualified by games played, sortable both way
   assert.equal(app.$('#seasonView').hidden, false);
   assert.equal(app.$('#navSeason').getAttribute('aria-pressed'), 'true');
   assert.ok(['#prev', '#day', '#next', '#games'].every(s => app.$(s).hidden), 'no date controls or strip');
-  assert.deepEqual(app.calls.filter(c => c.key.startsWith('data:')).map(c => c.key), ['data:season-players.json']);
+  assert.deepEqual(app.calls.filter(c => c.key.startsWith('data:') && c.key !== 'data:seasons.json').map(c => c.key), ['data:season-players.json']);
   assert.match(app.$('#seasonStatus').textContent, /through Nov 22 · \d+ players \(qualified\)/);
   assert.ok(isSorted(tableCol(app, 'PTS').map(Number), -1));
   const qualified = app.$$('#seasonTable tbody tr').length;
@@ -140,7 +140,7 @@ test('season tab: per-game leaders, qualified by games played, sortable both way
 test('season tab: best player games from the small file; filtering loads every game', async () => {
   const app = await boot({ hash: '#v=season&s=pg', routes: seasonRoutes(), storage: { 'nbapbp.settings': { v: 2, follow: ['MIA'] } } });
   await app.settle(() => app.$$('#seasonTable tbody tr').length > 0);
-  assert.deepEqual(app.calls.filter(c => c.key.startsWith('data:')).map(c => c.key), ['data:season-best.json']);
+  assert.deepEqual(app.calls.filter(c => c.key.startsWith('data:') && c.key !== 'data:seasons.json').map(c => c.key), ['data:season-best.json']);
   const dataCall = app.calls.find(c => c.key === 'data:season-best.json');
   assert.equal(dataCall.opts.cache, 'no-cache');
   assert.doesNotMatch(dataCall.url, /_=/);
@@ -240,7 +240,7 @@ test('season URL: sort, direction, team, search and "all players" are written an
 
 test('the status line says which end of the column is showing: highest/lowest, and best/worst where that is clear', async () => {
   // the committed season data: hundreds of team games, so the 50-row limit applies
-  const real = name => JSON.parse(readFileSync(new URL('../data/' + name, import.meta.url), 'utf8'));
+  const real = name => JSON.parse(readFileSync(new URL('../data/2027/' + name, import.meta.url), 'utf8'));
   const routes = { ...defaultRoutes(), 'data:season-best.json': real('season-best.json'), 'data:season-games.json': real('season-games.json'), 'data:season-players.json': real('season-players.json') };
   const app = await boot({ hash: '#v=season&s=tg', routes });
   await app.settle(() => app.$$('#seasonTable tbody tr').length === 50);

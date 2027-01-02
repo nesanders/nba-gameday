@@ -1,10 +1,13 @@
-// Builds the season data files served next to index.html:
-//   data/season-best.json     the top TOP games for every sortable column (small; loaded when the Season tab opens)
-//   data/season-games.json    every player-game and team-game row (loaded only when filtering best games)
-//   data/season-players.json  season totals per player (per-game leaders)
-//   data/season-bio.json      position, height, weight, birth date and experience per player (filters; refreshed weekly)
-// Incremental: games already in data/season-games.json are never fetched again. Run nightly by
-// .github/workflows/season-data.yml; locally: `node scripts/build-season.mjs`. No dependencies (Node 20+).
+// Builds the season data files served next to index.html, one folder per season (ESPN's season year: 2027 is 2026-27):
+//   data/seasons.json               index of the seasons that have data (newest is the default on the page)
+//   data/<year>/season-best.json    the top TOP games for every sortable column (small; loaded when the Season tab opens)
+//   data/<year>/season-games.json   every player-game and team-game row (loaded only when filtering best games)
+//   data/<year>/season-players.json season totals per player (per-game leaders)
+//   data/<year>/season-bio.json     position, height, weight, birth date and experience per player (filters; refreshed weekly)
+// Incremental: games already in a season's season-games.json are never fetched again. Run nightly by
+// .github/workflows/season-data.yml for the season ESPN reports as current (a new season starts its own folder on its first game;
+// finished seasons are never touched again). Backfill an earlier season: `node scripts/build-season.mjs --season 2025`
+// (resumable; `--max-games N` stops after N games; `--rebuild` discards what is stored for that season and starts over). No dependencies (Node 20+).
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -153,41 +156,67 @@ export function outputs(S, updated = new Date().toISOString()) {
 
 // ---------------------------------------------------------------- player bios (position, height, age, experience)
 // One row per player id: [position G/F/C, height in, weight lb, birth date YYYY-MM-DD, years of experience]. Rosters list the current
-// players of each team; anyone who left a roster (cut, traded to the G League) is looked up one by one in the athlete API.
+// players of each team; anyone who left a roster (cut, traded to the G League, retired) is looked up one by one in the athlete API.
+// Experience is today's value, so it is stored only for the current season (null for older ones).
 export const BIO_COLS = ['pos', 'h', 'w', 'born', 'exp'];
 export const BIO_REFRESH_DAYS = 7;
 export const BIO_LOOKUPS = 60;                         // athlete lookups per run (the rest follow on the next runs)
-export function bioRow(a) {
+export function bioRow(a, keepExp = true) {
   const num = v => (Number.isFinite(+v) && +v > 0 ? Math.round(+v) : null);
-  return [a.position?.abbreviation || '', num(a.height), num(a.weight), (a.dateOfBirth || '').slice(0, 10), Number.isFinite(a.experience?.years) ? a.experience.years : null];
+  return [a.position?.abbreviation || '', num(a.height), num(a.weight), (a.dateOfBirth || '').slice(0, 10), keepExp && Number.isFinite(a.experience?.years) ? a.experience.years : null];
 }
-// Pure part: which player ids still need a lookup, and whether the rosters are due. prev: the previous file (or null).
-export function bioPlan(S, prev, now = new Date()) {
+// Pure part: which player ids still need a lookup, and whether anything is due. prev: the previous file (or null).
+// A season with no players yet never needs bios (this used to rewrite the file empty over the summer); a finished season is never refreshed.
+export function bioPlan(S, prev, now = new Date(), current = true) {
   const have = prev && prev.season === S.season ? prev.players : {};
   const missing = S.players.map(p => p[0]).filter(id => !have[id]);
   const age = prev && prev.season === S.season ? (now - new Date(prev.updated)) / 864e5 : Infinity;
-  return { have, missing, due: missing.length > 0 || age >= BIO_REFRESH_DAYS };
+  return { have, missing, due: S.players.length > 0 && (missing.length > 0 || (current && age >= BIO_REFRESH_DAYS)) };
 }
-async function updateBio(dir, S, now = new Date()) {
+async function updateBio(dir, S, { now = new Date(), current = true, lookups = BIO_LOOKUPS } = {}) {
   let prev = null;
   try { prev = JSON.parse(await readFile(join(dir, 'season-bio.json'), 'utf8')); } catch { /* first run */ }
-  const { have, missing, due } = bioPlan(S, prev, now);
+  const { have, missing, due } = bioPlan(S, prev, now, current);
   if (!due) { console.log('bios up to date'); return; }
   const players = { ...have };
   const want = new Set(S.players.map(p => p[0]));
   const teams = (await getJSON(API + '/teams')).sports[0].leagues[0].teams.map(t => t.team.id);
-  for (const id of teams) {
+  await pool(teams, 6, async id => {
     const r = await getJSON(`${API}/teams/${id}/roster`);
-    for (const a of r.athletes || []) if (want.has(String(a.id))) players[a.id] = bioRow(a);
-  }
+    for (const a of r.athletes || []) if (want.has(String(a.id))) players[a.id] = bioRow(a, current);
+  });
   let looked = 0;
-  for (const id of missing.filter(id => !players[id]).slice(0, BIO_LOOKUPS)) {
-    try { players[id] = bioRow(await getJSON(`${CORE}/athletes/${id}`)); looked++; } catch (e) { console.warn('no bio for', id, e.message); }
-  }
+  await pool(missing.filter(id => !players[id]).slice(0, lookups), 6, async id => {
+    try { players[id] = bioRow(await getJSON(`${CORE}/athletes/${id}`), current); looked++; } catch (e) { console.warn('no bio for', id, e.message); }
+  });
   const ordered = Object.fromEntries(Object.entries(players).sort(([a], [b]) => (a < b ? -1 : 1)));
   const out = { v: 1, season: S.season, updated: now.toISOString().slice(0, 10), cols: BIO_COLS, players: ordered };
   await writeFile(join(dir, 'season-bio.json'), JSON.stringify(out) + '\n');
   console.log(`season-bio.json      ${Object.keys(ordered).length} players (${looked} looked up individually, ${S.players.length - Object.keys(ordered).filter(id => want.has(id)).length} without a bio)`);
+}
+
+// Games that count toward the regular season. ESPN also files the All-Star Game, Rising Stars and the celebrity game (type ALLSTAR)
+// and the In-Season Tournament championship (type CC, not in official stats) under the regular season; quarterfinals and
+// semifinals are ordinary games (STD). Events without a type are treated as ordinary.
+export const isRegularGame = e => e.season?.type === 2 && [undefined, 'STD'].includes(e.competitions?.[0]?.type?.abbreviation);
+
+// ---------------------------------------------------------------- season folders and the index
+export const seasonLabel = year => `${year - 1}-${String(year).slice(2)}`;          // 2027 -> "2026-27"
+// data/seasons.json: the seasons that have data, newest first; `current` (the newest) is the page's default
+export function updateIndex(index, S, updated) {
+  const entry = { year: S.season, label: seasonLabel(S.season), through: S.through, games: S.games.length, players: S.players.length, updated: String(updated).slice(0, 10) };
+  const seasons = [...(index?.seasons || []).filter(x => x.year !== S.season), entry].sort((a, b) => b.year - a.year);
+  return { v: 1, current: seasons[0].year, seasons };
+}
+export function eachDay(start, end) {                                                // YYYY-MM-DD inclusive
+  const out = [];
+  for (let d = new Date(start + 'T12:00:00Z'); d <= new Date(end + 'T12:00:00Z'); d = new Date(d.getTime() + 864e5)) out.push(d.toISOString().slice(0, 10));
+  return out;
+}
+// Which days to look at: the calendar ESPN publishes for the current season, or every day of a season being backfilled.
+export function daysToCheck({ calendar, start, end, today, through, backfill }) {
+  const all = backfill ? eachDay(start, end) : (calendar || []).map(d => (typeof d === 'string' ? d : d.startDate).slice(0, 10));
+  return all.filter(d => d >= start && d <= end && d <= today && (!through || d >= through));
 }
 
 // ---------------------------------------------------------------- network (CLI only)
@@ -203,52 +232,69 @@ async function getJSON(url, tries = 3) {
     }
   }
 }
+async function pool(items, n, fn) {
+  const q = [...items];
+  await Promise.all(Array.from({ length: Math.min(n, q.length) }, async () => { while (q.length) await fn(q.shift()); }));
+}
 const ymd = d => d.replaceAll('-', '');
 const etToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
+const argOf = name => { const i = process.argv.indexOf('--' + name); return i >= 0 ? process.argv[i + 1] : null; };
 
 async function main() {
-  const dir = join(dirname(fileURLToPath(import.meta.url)), '..', 'data');
-  await mkdir(dir, { recursive: true });
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'data');
+  await mkdir(root, { recursive: true });
   const sb = await getJSON(API + '/scoreboard');
   const league = sb.leagues?.[0] || {};
-  const season = league.season?.year;
+  const espnSeason = league.season?.year;
+  const season = argOf('season') ? +argOf('season') : espnSeason;
+  const backfill = season !== espnSeason, maxGames = +argOf('max-games') || Infinity;
+  const dir = join(root, String(season));
   const reg = await getJSON(`${CORE}/seasons/${season}/types/2`);
   const start = reg.startDate.slice(0, 10), end = reg.endDate.slice(0, 10), today = etToday();
   let S;
   try { S = JSON.parse(await readFile(join(dir, 'season-games.json'), 'utf8')); } catch { S = null; }
-  if (!S || S.season !== season || S.v !== 1) S = emptyState(season);
-  if (process.argv.includes('--bio-only')) { await updateBio(dir, S); return; }
-  const days = (league.calendar || []).map(d => (typeof d === 'string' ? d : d.startDate).slice(0, 10))
-    .filter(d => d >= start && d <= end && d <= today && (!S.through || d >= S.through));
-  console.log(`season ${season}: ${S.games.length} games stored, checking ${days.length} day(s) from ${days[0] || '-'}`);
-  let added = 0, through = S.through;
+  if (!S || S.season !== season || S.v !== 1 || process.argv.includes('--rebuild')) S = emptyState(season);     // --rebuild: start the season over
+  const bioOpts = { current: !backfill, lookups: +argOf('bio-lookups') || (backfill ? 2000 : BIO_LOOKUPS) };
+  if (process.argv.includes('--bio-only')) { if (S.games.length) { await mkdir(dir, { recursive: true }); await updateBio(dir, S, bioOpts); } return; }
+  const days = daysToCheck({ calendar: league.calendar, start, end, today, through: S.through, backfill });
+  console.log(`season ${season}${backfill ? ' (backfill)' : ''}: ${S.games.length} games stored, checking ${days.length} day(s) from ${days[0] || '-'}`);
+  let added = 0, through = S.through, stopped = false;
   for (const day of days) {
     const board = await getJSON(`${API}/scoreboard?dates=${ymd(day)}`);
-    const events = (board.events || []).filter(e => e.season?.type === 2);
-    const todo = events.filter(e => e.status?.type?.completed && !S.games.some(g => g[0] === String(e.id)));
-    for (const e of todo) {
-      const s = await getJSON(`${API}/summary?event=${e.id}`);
-      if (addGame(S, s, day, e.id)) added++;
+    const events = (board.events || []).filter(isRegularGame);
+    const todo = events.filter(e => e.status?.type?.completed && !S.games.some(g => g[0] === String(e.id))).slice(0, Math.max(0, maxGames - added));
+    const sums = new Map();
+    await pool(todo, 4, async e => { sums.set(e.id, await getJSON(`${API}/summary?event=${e.id}`)); });
+    for (const e of todo) {                                        // added in ESPN's order so the output is the same however the downloads interleaved
+      if (addGame(S, sums.get(e.id), day, e.id)) added++;
       else console.warn('skipped', e.id, e.shortName, '(no box score)');
     }
+    if (added >= maxGames && events.some(e => e.status?.type?.completed && !S.games.some(g => g[0] === String(e.id)))) { stopped = true; break; }
     // `through`: the last day whose games are all settled (final, postponed or cancelled); the next run starts there
     if (events.every(e => e.status?.type?.state === 'post')) through = day;
     else break;
+    if (added && added % 100 < todo.length) console.log(`  ${day}: ${S.games.length} games`);
   }
   S.through = through;
-  console.log(`added ${added} game(s); through ${through}; ${S.games.length} games, ${S.rows.length} player rows`);
+  console.log(`added ${added} game(s); through ${through}; ${S.games.length} games, ${S.rows.length} player rows${stopped ? ' (stopped at --max-games; run again to continue)' : ''}`);
+  // summer: the scoreboard already reports the next season but nothing has been played; touch nothing (no empty folder, no empty bios)
+  if (!S.games.length) { console.log('no games yet this season; nothing to write'); return; }
+  await mkdir(dir, { recursive: true });
   // a new output format must reach the files even on a day with no new games
-  let format = 0;
+  let format = 0, pformat = 0;
   try { format = JSON.parse(await readFile(join(dir, 'season-best.json'), 'utf8')).format || 1; } catch { /* no file yet */ }
-  let pformat = 0;
   try { pformat = JSON.parse(await readFile(join(dir, 'season-players.json'), 'utf8')).v || 1; } catch { /* no file yet */ }
-  if (!added && format === BEST_FORMAT && pformat === PLAYERS_FORMAT) { console.log('nothing new; files unchanged'); await updateBio(dir, S); return; }
-  for (const [name, data] of Object.entries(outputs(S))) {
+  if (!added && format === BEST_FORMAT && pformat === PLAYERS_FORMAT) { console.log('nothing new; files unchanged'); await updateBio(dir, S, bioOpts); return; }
+  const updated = new Date().toISOString();
+  for (const [name, data] of Object.entries(outputs(S, updated))) {
     const json = JSON.stringify(data);
     await writeFile(join(dir, name), json + '\n');
     console.log(`${name.padEnd(20)} ${(json.length / 1024).toFixed(0)} KB`);
   }
-  await updateBio(dir, S);
+  let index = null;
+  try { index = JSON.parse(await readFile(join(root, 'seasons.json'), 'utf8')); } catch { /* first run */ }
+  await writeFile(join(root, 'seasons.json'), JSON.stringify(updateIndex(index, S, updated)) + '\n');
+  await updateBio(dir, S, bioOpts);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) main().catch(e => { console.error(e); process.exit(1); });

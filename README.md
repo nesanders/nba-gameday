@@ -25,7 +25,7 @@ quarters and at halftime. Watching a whole live game uses at most about 9 MB (it
 
 The ⚙ button lets you change every refresh interval and shows the estimated and actual data used. If another page on the same domain installs a service worker that caches everything (a common PWA setting), the app finds and removes it, because such a worker serves frozen copies of the app and of the live data. If you run it as an installed or home-screen app (no reload button), ⚙ has a Reload button, the page refreshes itself when it wakes from being frozen in the background, and a banner offers a reload when a newer version of the page is published. If scores ever stall, the page notices (the status says "no new plays since …", tap it to refresh), checks whether a cache between you and the data source is serving old copies and bypasses it if so, and ⚙ → Diagnostics shows what the page has been doing, with a button to copy a report.
 
-Season stats come from small files in `data/`, rebuilt every morning by a GitHub Action
+Season stats come from small files in `data/<season>/` (one folder per season, with a season picker on the Season tab; 2023-24 onwards), rebuilt every morning by a GitHub Action
 (`scripts/build-season.mjs`), which downloads only the games finished since its last run. Opening the Season tab
 downloads about 25 KB; filtering best games by team or player loads every game of the season once
 (about 100 KB now, up to about 400 KB by April).
