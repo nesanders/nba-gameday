@@ -198,7 +198,9 @@ async function updateBio(dir, S, { now = new Date(), current = true, lookups = B
 // Games that count toward the regular season. ESPN also files the All-Star Game, Rising Stars and the celebrity game (type ALLSTAR)
 // and the In-Season Tournament championship (type CC, not in official stats) under the regular season; quarterfinals and
 // semifinals are ordinary games (STD). Events without a type are treated as ordinary.
-export const isRegularGame = e => e.season?.type === 2 && [undefined, 'STD'].includes(e.competitions?.[0]?.type?.abbreviation);
+// Exhibition-style events (the 2019 Rising Stars game between World and USA teams was typed STD) are out too: NBA team ids are 1-30.
+export const isRegularGame = e => e.season?.type === 2 && [undefined, 'STD'].includes(e.competitions?.[0]?.type?.abbreviation)
+  && (e.competitions?.[0]?.competitors || []).every(c => +c.team?.id >= 1 && +c.team?.id <= 30);
 
 // ---------------------------------------------------------------- season folders and the index
 export const seasonLabel = year => `${year - 1}-${String(year).slice(2)}`;          // 2027 -> "2026-27"

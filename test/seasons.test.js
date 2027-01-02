@@ -40,6 +40,11 @@ test('regular-season games: All-Star events and the tournament championship are 
   assert.equal(isRegularGame(ev(2, 'CC')), false);
   assert.equal(isRegularGame(ev(3, 'STD')), false, 'playoffs');
   assert.equal(isRegularGame({ season: { type: 2 }, competitions: [{}] }), true);
+  const game = (...ids) => ({ season: { type: 2 }, competitions: [{ type: { abbreviation: 'STD' }, competitors: ids.map(id => ({ team: { id: String(id) } })) }] });
+  assert.equal(isRegularGame(game(3, 14)), true);
+  assert.equal(isRegularGame(game(30, 1)), true);
+  assert.equal(isRegularGame(game(32, 3)), false, 'an all-star style team id');
+  assert.equal(isRegularGame(game(3, 'x')), false);
 });
 
 test('bios: nothing to do for a season with no players (the summer bug), no weekly refresh for a finished season, no experience for old ones', () => {
