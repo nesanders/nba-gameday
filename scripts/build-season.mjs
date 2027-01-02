@@ -20,7 +20,10 @@ export const PCOLS = ['g', 'p', 't', 'o', 'home', 'gs', 'min', 'pts', 'fgm', 'fg
 export const TCOLS = ['g', 't', 'o', 'home', 'min', 'pts', 'opp', 'fgm', 'fga', 'tpm', 'tpa', 'ftm', 'fta',
   'orb', 'drb', 'ast', 'stl', 'blk', 'tov', 'pf', 'ofgm', 'ofga', 'ofta', 'oorb', 'odrb', 'otov'];
 const SUMS = ['min', 'pts', 'fgm', 'fga', 'tpm', 'tpa', 'ftm', 'fta', 'orb', 'drb', 'ast', 'stl', 'blk', 'tov', 'pf', 'pm'];
-export const SCOLS = ['p', 't', 'gp', 'gs', ...SUMS, 'gmsc'];
+export const SCOLS = ['p', 't', 'gp', 'gs', ...SUMS, 'gmsc', 'dd', 'td'];
+export const PLAYERS_FORMAT = 2;                       // 1: totals; 2: adds double-doubles and triple-doubles
+// categories with 10 or more: points, rebounds, assists, steals, blocks. Two is a double-double, three a triple-double.
+export const cats10 = r => [r.pts, r.orb + r.drb, r.ast, r.stl, r.blk].filter(v => v >= 10).length;
 
 const obj = (cols, r) => Object.fromEntries(cols.map((c, i) => [c, r[i]]));
 const div = (a, b) => (b > 0 ? a / b : null);
@@ -138,12 +141,13 @@ export function outputs(S, updated = new Date().toISOString()) {
   for (const r of S.rows) {
     const o = obj(PCOLS, r);
     let a = agg.get(o.p);
-    if (!a) agg.set(o.p, (a = { p: o.p, t: o.t, gp: 0, gs: 0, gmsc: 0, ...Object.fromEntries(SUMS.map(k => [k, 0])) }));
+    if (!a) agg.set(o.p, (a = { p: o.p, t: o.t, gp: 0, gs: 0, gmsc: 0, dd: 0, td: 0, ...Object.fromEntries(SUMS.map(k => [k, 0])) }));
     a.t = o.t; a.gp++; a.gs += o.gs; a.gmsc += PMETRICS.gmsc.v(o);
+    const c10 = cats10(o); if (c10 >= 2) a.dd++; if (c10 >= 3) a.td++;
     for (const k of SUMS) a[k] += o[k];
   }
   const totals = [...agg.values()].map(a => SCOLS.map(k => (k === 'gmsc' ? Math.round(a.gmsc * 10) / 10 : a[k])));
-  const players = { v: 1, season: S.season, through: S.through, updated, teams: S.teams, teamGames, players: S.players, cols: SCOLS, rows: totals };
+  const players = { v: PLAYERS_FORMAT, season: S.season, through: S.through, updated, teams: S.teams, teamGames, players: S.players, cols: SCOLS, rows: totals };
   return { 'season-games.json': full, 'season-best.json': best, 'season-players.json': players };
 }
 
@@ -236,7 +240,9 @@ async function main() {
   // a new output format must reach the files even on a day with no new games
   let format = 0;
   try { format = JSON.parse(await readFile(join(dir, 'season-best.json'), 'utf8')).format || 1; } catch { /* no file yet */ }
-  if (!added && format === BEST_FORMAT) { console.log('nothing new; files unchanged'); await updateBio(dir, S); return; }
+  let pformat = 0;
+  try { pformat = JSON.parse(await readFile(join(dir, 'season-players.json'), 'utf8')).v || 1; } catch { /* no file yet */ }
+  if (!added && format === BEST_FORMAT && pformat === PLAYERS_FORMAT) { console.log('nothing new; files unchanged'); await updateBio(dir, S); return; }
   for (const [name, data] of Object.entries(outputs(S))) {
     const json = JSON.stringify(data);
     await writeFile(join(dir, name), json + '\n');

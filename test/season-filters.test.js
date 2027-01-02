@@ -56,7 +56,7 @@ test('bios: rosters are refetched when a player is missing or the file is a week
 test('recomputing season averages from player-game rows reproduces the builder\'s season file', async () => {
   const app = await boot({ hash: '#v=season', routes: routes() });
   await ready(app);
-  assert.deepEqual([...app.eval('SEASON_SUMS')], SCOLS.slice(4, -1), 'same sums as the builder');
+  assert.deepEqual([...app.eval('SEASON_SUMS')], SCOLS.slice(4, -3), 'same sums as the builder');
   const agg = JSON.parse(JSON.stringify(app.eval('aggregatePlayers')(JSON.parse(JSON.stringify(files['season-games.json'])), () => true)));
   const want = files['season-players.json'].rows.map(r => obj(SCOLS, r)).sort((a, b) => a.p - b.p);
   const got = agg.rows.map(({ gpAll, ...o }) => o).sort((a, b) => a.p - b.p);

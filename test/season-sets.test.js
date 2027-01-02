@@ -58,7 +58,7 @@ test('Advanced: TS%, eFG%, 3PAr, FTr, AST/TO and per-game attempts, rebounds, st
   const app = await boot({ hash: '#v=season&all=1&sc=adv', routes: routes() });
   await ready(app);
   lower(app); app.eval('loadSeason()'); await ready(app);
-  assert.deepEqual(heads(app), ['Player', 'GP', 'MIN', 'TS%', 'eFG%', '3PAr', 'FTr', 'AST/TO', 'FGA', '3PA', 'FTA', 'OREB', 'DREB', 'STL+BLK', 'PF']);
+  assert.deepEqual(heads(app), ['Player', 'GP', 'MIN', 'TS%', 'eFG%', '3PAr', 'FTr', 'AST/TO', 'FGA', '3PA', 'FTA', 'OREB', 'DREB', 'STL+BLK', 'PF', 'DD', 'TD']);
   assert.equal(app.$('#seasonTable th[aria-sort]').textContent, 'TS%');
   let checked = 0;
   for (const tr of rowsOf(app)) {
@@ -98,4 +98,24 @@ test('the column set is in the URL (only when not the default) and a sort the se
   const other = await boot({ hash: '#v=season&s=pg', routes: routes() });
   await other.settle(() => other.$$('#seasonTable tbody tr').length > 0);
   assert.equal(other.$('#seasonSet').hidden, true, 'the set switch belongs to the Per game tab only');
+});
+
+test('Advanced: double-doubles and triple-doubles are season totals counted from the player-game rows', async () => {
+  const cats = o => [o.pts, o.orb + o.drb, o.ast, o.stl, o.blk].filter(v => v >= 10).length;
+  const dd = new Map(), td = new Map();
+  for (const o of rows) { dd.set(o.p, (dd.get(o.p) || 0) + (cats(o) >= 2 ? 1 : 0)); td.set(o.p, (td.get(o.p) || 0) + (cats(o) >= 3 ? 1 : 0)); }
+  const app = await boot({ hash: '#v=season&all=1&sc=adv&sort=dd', routes: routes() });
+  await ready(app);
+  const byName = new Map(rows.map(o => [S.players[o.p][1], o.p]));
+  let withDD = 0;
+  for (const tr of rowsOf(app)) {
+    const p = byName.get(tr.querySelector('a').textContent);
+    assert.equal(cellOf(app, tr, 'DD'), String(dd.get(p)));
+    assert.equal(cellOf(app, tr, 'TD'), String(td.get(p)));
+    if (dd.get(p)) withDD++;
+  }
+  assert.ok(withDD > 0, 'the fixtures contain double-doubles');
+  assert.equal(app.$('#seasonTable th[aria-sort]').textContent, 'DD');
+  const first = rowsOf(app)[0];
+  assert.ok(+cellOf(app, first, 'DD') >= 1, 'sorted highest first');
 });

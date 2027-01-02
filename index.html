@@ -164,6 +164,9 @@ th[title]{-webkit-touch-callout:none}
 .pst div{padding:.25rem 0;border-bottom:1px solid var(--line);text-align:center}
 .pst b{display:block;font-size:14px;font-weight:600}
 .pst span{font-size:11px;color:var(--muted)}
+.tdb{display:inline-block;margin-left:.35rem;padding:0 .3rem;border-radius:4px;background:var(--accent);color:#fff;font-size:9.5px;font-weight:700;letter-spacing:.04em;line-height:1.5;vertical-align:1px}
+.tdstrip{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:.2rem .9rem;align-items:baseline;border:1px solid var(--accent);border-radius:8px;padding:.4rem .7rem;font-size:13px}
+.tdstrip>b.lbl{color:var(--accent);letter-spacing:.04em}.tdstrip .it{white-space:nowrap}.tdstrip .it small{color:var(--muted)}
 .pcard .psec{margin:.7rem 0 .2rem;font-size:11px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
 .pcard .pnote{margin:0 0 .7rem;font-size:11.5px;color:var(--muted)}
 .pcard u{display:block;text-decoration:none;font-size:10.5px;color:var(--muted);line-height:1.2}
@@ -903,6 +906,15 @@ function parsePlayers(tp) {
 
 const div = (a, b) => (b > 0 ? a / b : null);
 const pct = (a, b) => { const d = div(a, b); return d == null ? null : 100 * d; };
+// double-double / triple-double: 10+ in two / three of points, rebounds, assists, steals, blocks
+const cats10 = r => [r.pts, r.reb ?? r.orb + r.drb, r.ast, r.stl, r.blk].filter(v => v >= 10).length;
+const isTD = r => cats10(r) >= 3;
+function tdBadge(r) {
+  if (!isTD(r)) return null;
+  const b = el('b', 'tdb', 'TD');
+  b.title = 'Triple-double: ' + [[r.pts, 'pts'], [r.reb ?? r.orb + r.drb, 'reb'], [r.ast, 'ast'], [r.stl, 'stl'], [r.blk, 'blk']].filter(x => x[0] >= 10).map(x => x[0] + ' ' + x[1]).join(', ');
+  return b;
+}
 function sumRows(ps) { const t = { pm: null }; COUNT_KEYS.forEach(k => (t[k] = 0)); ps.forEach(p => COUNT_KEYS.forEach(k => (t[k] += p[k] || 0))); return t; }
 // team-level turnovers (shot clock, 8-second etc.) aren't credited to any player; possessions and TOV% need them
 const allTov = T => T.tov + (T.teamTov || 0);
@@ -2220,7 +2232,7 @@ function teamTable(T) {
     // a divider between starters and bench when sorted by starter
     const tr = el('tr', state.sort.key === 'GS' && i > 0 && rows[i - 1].starter !== p.starter ? 'b0' : null);
     const td = el('td');
-    td.append(playerLink(p.short, { id: p.id, name: p.name, tm: T.abbr }, p.name), el('span', 'pos', p.pos));
+    td.append(playerLink(p.short, { id: p.id, name: p.name, tm: T.abbr }, p.name), el('span', 'pos', p.pos), ...[tdBadge(p)].filter(Boolean));
     tr.append(td);
     COLS.forEach(c => tr.append(el('td', [c.a0 && 'a0', c.k && 'k', c.cls].filter(Boolean).join(' ') || null, String(c.v(p)))));
     tbody.append(tr);
@@ -2369,7 +2381,7 @@ function leaderCard(c, rows, n, liveIds) {
     const sub = el('span', 'sub');
     sub.append(el('span', 'mu', matchup), document.createTextNode(' · ' + r.pts + 'p ' + r.reb + 'r ' + r.ast + 'a · ' + r.fgm + '-' + r.fga + ' FG'));
     if (liveIds.has(r.g)) sub.append(el('span', 'dot', ' ● live'));
-    who.append(a, sub);
+    who.append(a, ...[tdBadge(r)].filter(Boolean), sub);
     li.append(el('span', 'rk', String(rank)), who, el('span', 'val', c.f ? c.f(x.v) : String(x.v)), el('span', 'chev', '›'));
     ol.append(li);
   });
@@ -2378,9 +2390,22 @@ function leaderCard(c, rows, n, liveIds) {
 }
 const liveGameIds = () => new Set(state.games.filter(g => g.state === 'in').map(g => g.id));
 
+// "Triple-doubles today": everyone with 10+ in three categories in the games loaded (live ones marked)
+function tdStrip(rows, liveIds) {
+  const tds = rows.filter(isTD).sort((a, b) => b.gmsc - a.gmsc);
+  if (!tds.length) return null;
+  const box = el('div', 'tdstrip');
+  box.append(el('b', 'lbl', tds.length === 1 ? 'Triple-double' : 'Triple-doubles'));
+  for (const r of tds) {
+    const it = el('span', 'it');
+    it.append(playerLink(r.name, { id: r.id, name: r.name, tm: r.tm }), el('small', null, ' ' + r.tm + ' · ' + [[r.pts, 'pts'], [r.reb, 'reb'], [r.ast, 'ast'], [r.stl, 'stl'], [r.blk, 'blk']].filter(x => x[0] >= 10).map(x => x[0] + ' ' + x[1]).join(' · ') + (liveIds.has(r.g) ? ' · live' : '')));
+    box.append(it);
+  }
+  return box;
+}
 function renderLeaders() {
   const rows = dayRows(), liveIds = liveGameIds();
-  $('#leaders').replaceChildren(...(rows.length ? CATS.map(c => leaderCard(c, rows, 5, liveIds)).filter(Boolean) : []));
+  $('#leaders').replaceChildren(...[tdStrip(rows, liveIds)].filter(Boolean), ...(rows.length ? CATS.map(c => leaderCard(c, rows, 5, liveIds)).filter(Boolean) : []));
 }
 
 // ---------------------------------------------------------------- home: every game's line score + top players, and a leaders summary
@@ -2390,7 +2415,7 @@ const periodHead = n => (n <= 4 ? String(n) : n === 5 ? 'OT' : n - 4 + 'OT');
 function renderHome() {
   const rows = dayRows(), liveIds = liveGameIds();
   const cards = rows.length ? CATS.filter(c => HOME_CATS.includes(c.h)).map(c => leaderCard(c, rows, 3, liveIds)).filter(Boolean) : [];
-  $('#homeLeaders').replaceChildren(...(cards.length ? cards
+  $('#homeLeaders').replaceChildren(...(cards.length ? [tdStrip(rows, liveIds), ...cards].filter(Boolean)
     : [el('p', 'muted', state.games.some(g => g.state !== 'pre') ? 'Loading…' : 'Top performers appear once games start.')]));
   $('#allLeaders').hidden = !cards.length;
   renderHomeFlow();
@@ -2446,7 +2471,7 @@ function gameCard(g) {
   for (const t of teams) {
     const top = (entry?.rows || []).filter(r => r.tm === t.abbr).sort((a, b) => (b.gmsc ?? -99) - (a.gmsc ?? -99)).slice(0, 3);
     const who = el('div', 'who');
-    if (top.length) top.forEach(r => who.append(el('span', 'pp', r.short + ' ' + r.pts + 'p ' + r.reb + 'r ' + r.ast + 'a')));
+    if (top.length) top.forEach(r => { const sp = el('span', 'pp', r.short + ' ' + r.pts + 'p ' + r.reb + 'r ' + r.ast + 'a'), b = tdBadge(r); if (b) sp.append(b); who.append(sp); });
     else if (started) t.leaders.forEach(L => who.append(el('span', 'pp', ({ points: 'PTS', rebounds: 'REB', assists: 'AST' })[L.cat] + ' ' + L.name + ' ' + L.value)));
     if (!who.childNodes.length) continue;
     pl.append(el('span', 'ab', t.abbr), who);
@@ -2499,6 +2524,7 @@ const SEASON_A = {
   orb: { best: -1, v: avgOf('orb') }, drb: { best: -1, v: avgOf('drb') }, pf: { best: -1, v: avgOf('pf') },
   fga: { best: -1, v: avgOf('fga') }, tpa: { best: -1, v: avgOf('tpa') }, fta: { best: -1, v: avgOf('fta') },
   stk: { best: -1, v: r => div(r.stl + r.blk, r.gp) },
+  dd: { best: -1, v: r => r.dd ?? null }, td: { best: -1, v: r => r.td ?? null },          // season totals (data before the double-double counts had no such columns)
 };
 const SEASON_TOP = 50;
 // For the status line: is the end being shown the good one? +1 = lower is better, 0 = neither, otherwise higher is better.
@@ -2593,8 +2619,9 @@ function aggregatePlayers(g, keep) {
     played.set(o.p, (played.get(o.p) || 0) + 1);
     if (!keep(o)) continue;
     let a = agg.get(o.p);
-    if (!a) agg.set(o.p, (a = { p: o.p, t: o.t, gp: 0, gs: 0, gmsc: 0, ...Object.fromEntries(SEASON_SUMS.map(k => [k, 0])) }));
+    if (!a) agg.set(o.p, (a = { p: o.p, t: o.t, gp: 0, gs: 0, gmsc: 0, dd: 0, td: 0, ...Object.fromEntries(SEASON_SUMS.map(k => [k, 0])) }));
     a.t = o.t; a.gp++; a.gs += o.gs; a.gmsc += SEASON_P.gmsc.v(o);
+    const c10 = cats10(o); if (c10 >= 2) a.dd++; if (c10 >= 3) a.td++;
     for (const k of SEASON_SUMS) a[k] += o[k];
   }
   const teamGames = g.teams.map((_, t) => g.trows.filter(r => r[1] === t).length);
@@ -2639,7 +2666,7 @@ const fmtIn = v => Math.floor(v / 12) + '′' + Math.round(v % 12) + '″';
 const SC_PLAYER = (() => {
   const L = [['Per game', [['pts', 'Points'], ['reb', 'Rebounds'], ['ast', 'Assists'], ['stl', 'Steals'], ['blk', 'Blocks'], ['tov', 'Turnovers'], ['min', 'Minutes'], ['tpm', '3-pointers made'], ['fgp', 'FG%', 1], ['tpp', '3P%', 1], ['ftp', 'FT%', 1], ['ts', 'TS%', 1], ['gmsc', 'Game Score'], ['pm', 'Plus/minus'], ['gp', 'Games played', 0]]],
     ['Per 36 minutes', [['pts36', 'Points'], ['reb36', 'Rebounds'], ['ast36', 'Assists'], ['stl36', 'Steals'], ['blk36', 'Blocks'], ['tov36', 'Turnovers'], ['tpm36', '3-pointers made'], ['fga36', 'Shot attempts']]],
-    ['Advanced', [['efg', 'eFG%', 1], ['tpar', '3-point attempt rate', 2], ['ftr', 'Free throw rate', 2], ['atr', 'AST/TO', 2], ['fga', 'FG attempts'], ['tpa', '3-point attempts'], ['fta', 'Free throw attempts'], ['orb', 'Offensive rebounds'], ['drb', 'Defensive rebounds'], ['stk', 'Steals + blocks'], ['pf', 'Fouls']]],
+    ['Advanced', [['efg', 'eFG%', 1], ['tpar', '3-point attempt rate', 2], ['ftr', 'Free throw rate', 2], ['atr', 'AST/TO', 2], ['fga', 'FG attempts'], ['tpa', '3-point attempts'], ['fta', 'Free throw attempts'], ['orb', 'Offensive rebounds'], ['drb', 'Defensive rebounds'], ['stk', 'Steals + blocks'], ['pf', 'Fouls'], ['dd', 'Double-doubles', 0], ['td', 'Triple-doubles', 0]]],
     ['Bio', [['age', 'Age', 1], ['ht', 'Height', 0, fmtIn], ['wt', 'Weight (lb)', 0], ['exp', 'Years of experience', 0]]]];
   return L.map(([g, items]) => [g, items.map(([k, label, dg = 1, fmt]) => ({ k, label: (g === 'Per game' && ['pts', 'reb', 'ast', 'stl', 'blk', 'tov', 'min', 'tpm'].includes(k) ? label + ' per game' : g === 'Per 36 minutes' ? label + ' per 36' : label), dg, fmt, bio: g === 'Bio' }))]);
 })();
@@ -2891,7 +2918,9 @@ const SEASON_SETS = {
     ['AST/TO', 'atr', A_('atr', f2n), 'Assist to turnover ratio: assists divided by turnovers. Above 2 is good for a ball handler (100+ minutes and 10+ turnovers to rank)'],
     ['FGA', 'fga', A_('fga'), 'Field goal attempts per game'], ['3PA', 'tpa', A_('tpa'), '3-point attempts per game'], ['FTA', 'fta', A_('fta'), 'Free throw attempts per game'],
     ['OREB', 'orb', A_('orb'), 'Offensive rebounds per game'], ['DREB', 'drb', A_('drb'), 'Defensive rebounds per game'],
-    ['STL+BLK', 'stk', A_('stk'), 'Steals plus blocks per game (“stocks”)'], ['PF', 'pf', A_('pf'), 'Personal fouls per game']],
+    ['STL+BLK', 'stk', A_('stk'), 'Steals plus blocks per game (“stocks”)'], ['PF', 'pf', A_('pf'), 'Personal fouls per game'],
+    ['DD', 'dd', A_('dd', v => (v == null ? '' : String(v))), 'Double-doubles this season: games with 10 or more in two of points, rebounds, assists, steals and blocks'],
+    ['TD', 'td', A_('td', v => (v == null ? '' : String(v))), 'Triple-doubles this season: games with 10 or more in three of points, rebounds, assists, steals and blocks']],
 };
 const SEASON_SET_SORT = { game: 'pts', p36: 'pts36', adv: 'ts' };
 const SEASON_SET_NAMES = [['game', 'Per game'], ['p36', 'Per 36'], ['adv', 'Advanced']];
